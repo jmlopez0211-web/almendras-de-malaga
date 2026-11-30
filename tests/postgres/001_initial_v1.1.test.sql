@@ -31,7 +31,7 @@ BEGIN
    SELECT 1 FROM pg_trigger WHERE tgname=substring(x.obj FROM 9) AND NOT tgisinternal)
  ELSE false END;
  PERFORM pg_temp.record_test('P01',missing IS NULL,
- COALESCE('Objetos esenciales presentes','Faltan: '||array_to_string(missing,', ')));
+ CASE WHEN missing IS NULL THEN 'Objetos esenciales presentes' ELSE 'Faltan: '||array_to_string(missing,', ') END);
 END $$;
 
 -- P02: run.sh ejecuta dos migraciones; comprobar unicidad y triggers diferidos.
