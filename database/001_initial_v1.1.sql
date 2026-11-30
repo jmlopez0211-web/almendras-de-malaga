@@ -249,10 +249,15 @@ CREATE TABLE IF NOT EXISTS orders (
   updated_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT orders_total_matches CHECK (
     (pricing_status = 'quote_required'
-      AND shipping_quote_status = 'quote_required'
-      AND subtotal IS NULL AND shipping_amount IS NULL AND total IS NULL)
+      AND subtotal IS NULL AND total IS NULL
+      AND (
+        (shipping_quote_status = 'quote_required' AND shipping_amount IS NULL)
+        OR
+        (shipping_quote_status IN ('not_applicable', 'provisional', 'confirmed')
+          AND shipping_amount IS NOT NULL)
+      ))
     OR
-    (pricing_status IN ('estimated', 'confirmed')
+    (pricing_status = 'estimated'
       AND subtotal IS NOT NULL
       AND (
         (shipping_quote_status = 'quote_required'
@@ -262,6 +267,12 @@ CREATE TABLE IF NOT EXISTS orders (
           AND shipping_amount IS NOT NULL
           AND total = subtotal + shipping_amount)
       ))
+    OR
+    (pricing_status = 'confirmed'
+      AND subtotal IS NOT NULL
+      AND shipping_quote_status IN ('not_applicable', 'confirmed')
+      AND shipping_amount IS NOT NULL
+      AND total = subtotal + shipping_amount)
   )
 );
 CREATE INDEX IF NOT EXISTS ix_orders_customer_created
