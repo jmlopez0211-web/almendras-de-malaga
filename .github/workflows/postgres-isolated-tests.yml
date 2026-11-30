@@ -1,0 +1,67 @@
+name: PostgreSQL isolated tests
+
+on:
+  push:
+    branches:
+      - test/entrega-1.1-postgresql
+    paths:
+      - "database/001_initial_v1.1.sql"
+      - "tests/postgres/**"
+      - ".github/workflows/postgres-isolated-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-tests:
+    name: Migration and P01-P17
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: almendras_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d almendras_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/almendras_test
+
+    steps:
+      - name: Descargar la rama de pruebas
+        uses: actions/checkout@v4
+        with:
+          ref: test/entrega-1.1-postgresql
+
+      - name: Instalar cliente PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Verificar que la base es exclusivamente almendras_test
+        run: |
+          DB_NAME="$(psql "$DATABASE_URL" -X -At -v ON_ERROR_STOP=1 -c "SELECT current_database();")"
+          test "$DB_NAME" = "almendras_test" || {
+            echo "::error::Base no autorizada: $DB_NAME"
+            exit 2
+          }
+          echo "Base aislada confirmada: $DB_NAME"
+
+      - name: Ejecutar migración por primera vez
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/001_initial_v1.1.sql
+
+      - name: Ejecutar migración por segunda vez (idempotencia P02)
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/001_initial_v1.1.sql
+
+      - name: Ejecutar pruebas de integración P01-P17
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/001_initial_v1.1.test.sql
