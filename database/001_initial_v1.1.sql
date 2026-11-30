@@ -248,12 +248,20 @@ CREATE TABLE IF NOT EXISTS orders (
   created_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT orders_total_matches CHECK (
-    (pricing_status = 'quote_required' AND total IS NULL)
-    OR (pricing_status IN ('estimated', 'confirmed') AND subtotal IS NOT NULL
-        AND shipping_amount IS NOT NULL AND total = subtotal + shipping_amount)
-  ),
-  CONSTRAINT orders_pricing_fields_consistent CHECK (
-    pricing_status <> 'quote_required' OR shipping_quote_status = 'quote_required'
+    (pricing_status = 'quote_required'
+      AND shipping_quote_status = 'quote_required'
+      AND subtotal IS NULL AND shipping_amount IS NULL AND total IS NULL)
+    OR
+    (pricing_status IN ('estimated', 'confirmed')
+      AND subtotal IS NOT NULL
+      AND (
+        (shipping_quote_status = 'quote_required'
+          AND shipping_amount IS NULL AND total IS NULL)
+        OR
+        (shipping_quote_status IN ('not_applicable', 'provisional', 'confirmed')
+          AND shipping_amount IS NOT NULL
+          AND total = subtotal + shipping_amount)
+      ))
   )
 );
 CREATE INDEX IF NOT EXISTS ix_orders_customer_created
@@ -570,42 +578,59 @@ FOR EACH ROW EXECUTE FUNCTION log_order_initial_status();
 -- Comprobación diferida: valida el total de líneas al COMMIT, no entre inserciones.
 CREATE OR REPLACE FUNCTION assert_order_subtotal_matches_items()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
-DECLARE v_order_id UUID; v_pricing_status TEXT; v_subtotal NUMERIC(12,2); v_items_total NUMERIC(12,2); v_quote_lines BIGINT;
+DECLARE
+  v_order_ids UUID[];
+  v_order_id UUID;
+  v_pricing_status TEXT;
+  v_subtotal NUMERIC(12,2);
+  v_items_total NUMERIC(12,2);
+  v_quote_lines BIGINT;
 BEGIN
-  -- NEW/OLD son registros dinámicos: separar las tablas evita acceder a
-  -- columnas que no existen en el tipo de registro de la tabla disparadora.
   IF TG_TABLE_NAME = 'orders' THEN
     IF TG_OP = 'DELETE' THEN
-      v_order_id := OLD.id;
+      v_order_ids := ARRAY[OLD.id];
     ELSE
-      v_order_id := NEW.id;
+      v_order_ids := ARRAY[NEW.id];
     END IF;
   ELSIF TG_TABLE_NAME = 'order_items' THEN
-    IF TG_OP = 'DELETE' THEN
-      v_order_id := OLD.order_id;
+    IF TG_OP = 'INSERT' THEN
+      v_order_ids := ARRAY[NEW.order_id];
+    ELSIF TG_OP = 'DELETE' THEN
+      v_order_ids := ARRAY[OLD.order_id];
+    ELSIF TG_OP = 'UPDATE' THEN
+      v_order_ids := ARRAY[OLD.order_id, NEW.order_id];
     ELSE
-      v_order_id := NEW.order_id;
+      RAISE EXCEPTION 'Operación no soportada en order_items: %', TG_OP;
     END IF;
   ELSE
     RAISE EXCEPTION 'Tabla no soportada en validación de subtotal: %', TG_TABLE_NAME;
   END IF;
 
-  SELECT pricing_status, subtotal INTO v_pricing_status, v_subtotal
-  FROM orders WHERE id = v_order_id;
-  IF NOT FOUND THEN RETURN NULL; END IF;
-  SELECT COUNT(*) INTO v_quote_lines FROM order_items
-  WHERE order_id = v_order_id AND pricing_status = 'quote_required';
-  IF v_quote_lines > 0 AND v_pricing_status <> 'quote_required' THEN
-    RAISE EXCEPTION 'El pedido % contiene líneas quote_required y debe marcarse igual', v_order_id
-      USING ERRCODE = 'check_violation';
-  END IF;
-  IF v_pricing_status = 'quote_required' THEN RETURN NULL; END IF;
-  SELECT COALESCE(SUM(line_total),0)::NUMERIC(12,2) INTO v_items_total
-  FROM order_items WHERE order_id = v_order_id;
-  IF v_subtotal IS DISTINCT FROM v_items_total THEN
-    RAISE EXCEPTION 'Subtotal del pedido % (%) no coincide con suma de líneas (%)',
-      v_order_id, v_subtotal, v_items_total USING ERRCODE = 'check_violation';
-  END IF;
+  FOR v_order_id IN
+    SELECT DISTINCT x FROM unnest(v_order_ids) AS u(x)
+    WHERE x IS NOT NULL ORDER BY x
+  LOOP
+    PERFORM 1 FROM public.orders WHERE id = v_order_id FOR UPDATE;
+    IF NOT FOUND THEN CONTINUE; END IF;
+
+    SELECT pricing_status, subtotal INTO v_pricing_status, v_subtotal
+    FROM public.orders WHERE id = v_order_id;
+
+    SELECT COUNT(*) INTO v_quote_lines FROM public.order_items
+    WHERE order_id = v_order_id AND pricing_status = 'quote_required';
+    IF v_quote_lines > 0 AND v_pricing_status <> 'quote_required' THEN
+      RAISE EXCEPTION 'El pedido % contiene líneas quote_required y debe marcarse igual', v_order_id
+        USING ERRCODE = 'check_violation';
+    END IF;
+    IF v_pricing_status = 'quote_required' THEN CONTINUE; END IF;
+
+    SELECT COALESCE(SUM(line_total),0)::NUMERIC(12,2) INTO v_items_total
+    FROM public.order_items WHERE order_id = v_order_id;
+    IF v_subtotal IS DISTINCT FROM v_items_total THEN
+      RAISE EXCEPTION 'Subtotal del pedido % (%) no coincide con suma de líneas (%)',
+        v_order_id, v_subtotal, v_items_total USING ERRCODE = 'check_violation';
+    END IF;
+  END LOOP;
   RETURN NULL;
 END;
 $$;
