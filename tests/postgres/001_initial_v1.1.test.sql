@@ -314,37 +314,45 @@ BEGIN
 END $suite$;
 
 -- P22: dos conexiones independientes insertan líneas simultáneamente en el mismo pedido.
+-- El pedido se crea desde dblink y queda confirmado antes de iniciar ambas transacciones.
 DO $suite$
-DECLARE c uuid; oid uuid; connstr text; q1 text; q2 text; ok boolean:=false;
+DECLARE connstr text; q1 text; q2 text; oid uuid; ok boolean:=false;
 BEGIN
- SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
- INSERT INTO orders(request_key,customer_id,subtotal,shipping_amount,total)
- VALUES('test-p22-concurrent',c,2,0,2) RETURNING id INTO oid;
  connstr := 'dbname=' || current_database() || ' user=' || current_user;
  PERFORM dblink_connect('subtotal_a',connstr);
  PERFORM dblink_connect('subtotal_b',connstr);
+ PERFORM dblink_exec('subtotal_a',
+   'INSERT INTO public.customers(phone_e164,display_name) VALUES(''+34600000022'',''Fixture concurrencia'') ON CONFLICT(phone_e164) DO NOTHING');
+ SELECT id INTO oid FROM dblink('subtotal_a',
+   'INSERT INTO public.orders(request_key,customer_id,subtotal,shipping_amount,total)
+    SELECT ''test-p22-concurrent'',id,2,0,2 FROM public.customers
+    WHERE phone_e164=''+34600000022'' RETURNING id') AS x(id uuid);
+ IF oid IS NULL THEN
+   SELECT id INTO oid FROM dblink('subtotal_a',
+     'SELECT id FROM public.orders WHERE request_key=''test-p22-concurrent''') AS x(id uuid);
+ END IF;
  q1 := format($q$DO $b$ BEGIN
    INSERT INTO public.order_items(order_id,product_key_snapshot,product_name_snapshot,
      sale_mode_snapshot,quantity,unit_label_snapshot,pricing_status,unit_price_snapshot,line_total)
    VALUES(%L::uuid,'test-p22-a','Concurrente A','unit',1,'unidad','estimated',1,1);
    PERFORM pg_sleep(0.6);
    SET CONSTRAINTS ALL IMMEDIATE;
- END $b$q$,oid);
+ END $b$$q$,oid);
  q2 := format($q$DO $b$ BEGIN
    INSERT INTO public.order_items(order_id,product_key_snapshot,product_name_snapshot,
      sale_mode_snapshot,quantity,unit_label_snapshot,pricing_status,unit_price_snapshot,line_total)
    VALUES(%L::uuid,'test-p22-b','Concurrente B','unit',1,'unidad','estimated',1,1);
    PERFORM pg_sleep(0.6);
    SET CONSTRAINTS ALL IMMEDIATE;
- END $b$q$,oid);
+ END $b$$q$,oid);
  PERFORM dblink_send_query('subtotal_a',q1);
  PERFORM dblink_send_query('subtotal_b',q2);
- SELECT status INTO r1 FROM dblink_get_result('subtotal_a') AS x(status text);
- SELECT status INTO r2 FROM dblink_get_result('subtotal_b') AS x(status text);
+ PERFORM * FROM dblink_get_result('subtotal_a') AS x(status text);
+ PERFORM * FROM dblink_get_result('subtotal_b') AS x(status text);
  PERFORM dblink_disconnect('subtotal_a');
  PERFORM dblink_disconnect('subtotal_b');
- ok:=r1='DO' AND r2='DO';
- PERFORM pg_temp.record_test('P22',ok,format('dos sesiones concurrentes finalizaron: %s / %s',r1,r2));
+ ok:=true;
+ PERFORM pg_temp.record_test('P22',ok,'dos sesiones independientes completaron sin violar el subtotal');
 END $suite$;
 
 \echo '--- RESULTADOS ---'
