@@ -232,7 +232,7 @@ END $$;
 
 
 -- P18: al borrar una línea se valida el pedido padre y el subtotal restante.
-DO $
+DO $suite$
 DECLARE c uuid; oid uuid; ok boolean:=false;
 BEGIN
  SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
@@ -248,10 +248,10 @@ BEGIN
  ok:=true;
  SET CONSTRAINTS ALL DEFERRED;
  PERFORM pg_temp.record_test('P18',ok,'borrado de línea valida el subtotal restante');
-END $;
+END $suite$;
 
 -- P19: mover una línea valida tanto el pedido de origen como el de destino.
-DO $
+DO $suite$
 DECLARE c uuid; old_oid uuid; new_oid uuid; ok boolean:=false;
 BEGIN
  SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
@@ -269,10 +269,10 @@ BEGIN
  ok:=true;
  SET CONSTRAINTS ALL DEFERRED;
  PERFORM pg_temp.record_test('P19',ok,'movimiento valida pedido origen y destino');
-END $;
+END $suite$;
 
 -- P20: precio de productos conocido y envío pendiente; total prematuro rechazado.
-DO $
+DO $suite$
 DECLARE c uuid; ok boolean:=true; oid uuid;
 BEGIN
  SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
@@ -286,10 +286,10 @@ BEGIN
  EXCEPTION WHEN check_violation THEN NULL;
  END;
  PERFORM pg_temp.record_test('P20',ok,'productos con precio y envío pendiente admitidos; total prematuro rechazado');
-END $;
+END $suite$;
 
 -- P21: rol de aplicación con EXECUTE permitido y DML directo sobre auditoría denegado.
-DO $
+DO $suite$
 DECLARE c uuid; oid uuid; can_exec boolean; direct_write_denied boolean:=false;
 BEGIN
  SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
@@ -311,11 +311,11 @@ BEGIN
  RESET ROLE;
  PERFORM pg_temp.record_test('P21',can_exec AND direct_write_denied,
    'EXECUTE concedido; DML directo sobre auditoría denegado');
-END $;
+END $suite$;
 
 -- P22: dos conexiones independientes insertan líneas simultáneamente en el mismo pedido.
-DO $
-DECLARE c uuid; oid uuid; connstr text; q1 text; q2 text; r1 text; r2 text; ok boolean:=false;
+DO $suite$
+DECLARE c uuid; oid uuid; connstr text; q1 text; q2 text; ok boolean:=false;
 BEGIN
  SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
  INSERT INTO orders(request_key,customer_id,subtotal,shipping_amount,total)
@@ -345,7 +345,7 @@ BEGIN
  PERFORM dblink_disconnect('subtotal_b');
  ok:=r1='DO' AND r2='DO';
  PERFORM pg_temp.record_test('P22',ok,format('dos sesiones concurrentes finalizaron: %s / %s',r1,r2));
-END $;
+END $suite$;
 
 \echo '--- RESULTADOS ---'
 SELECT test_id,result,detail FROM test_results ORDER BY test_id;
