@@ -303,56 +303,91 @@ BEGIN
  SET LOCAL ROLE almendras_test_app;
  SELECT has_function_privilege(current_user,
    'public.correct_order_status(uuid,text,text,text)','EXECUTE') INTO can_exec;
+ PERFORM public.correct_order_status(oid,'processing','app-test','Cambio desde rol aplicación');
  BEGIN
    INSERT INTO public.order_admin_corrections(order_id,from_status,to_status,actor_id,reason)
    VALUES(oid,'pending_confirmation','processing','app-test','Intento directo no autorizado');
  EXCEPTION WHEN insufficient_privilege THEN direct_write_denied:=true;
  END;
  RESET ROLE;
- PERFORM pg_temp.record_test('P21',can_exec AND direct_write_denied,
-   'EXECUTE concedido; DML directo sobre auditoría denegado');
+ PERFORM pg_temp.record_test('P21',can_exec AND direct_write_denied
+   AND EXISTS(SELECT 1 FROM public.order_status_history
+     WHERE order_id=oid AND from_status='pending_confirmation' AND to_status='processing'
+       AND actor_id='app-test'),
+   'Función SECURITY DEFINER ejecutable; DML directo de auditoría denegado');
 END $suite$;
 
--- P22: dos conexiones independientes insertan líneas simultáneamente en el mismo pedido.
--- El pedido se crea desde dblink y queda confirmado antes de iniciar ambas transacciones.
+-- P22: dos conexiones independientes comprueban el bloqueo previo a modificar líneas.
+-- La sesión A mantiene el bloqueo del pedido durante una pausa; la sesión B debe esperar.
 DO $suite$
-DECLARE connstr text; q1 text; q2 text; oid uuid; ok boolean:=false;
+DECLARE
+  connstr text;
+  oid uuid;
+  q1 text;
+  q2 text;
+  a_ok boolean;
+  b_ok boolean;
+  b_busy boolean;
+  final_subtotal numeric(12,2);
+  final_lines numeric(12,2);
 BEGIN
- connstr := 'dbname=' || current_database() || ' user=' || current_user;
- PERFORM dblink_connect('subtotal_a',connstr);
- PERFORM dblink_connect('subtotal_b',connstr);
- PERFORM dblink_exec('subtotal_a',
-   'INSERT INTO public.customers(phone_e164,display_name) VALUES(''+34600000022'',''Fixture concurrencia'') ON CONFLICT(phone_e164) DO NOTHING');
- SELECT id INTO oid FROM dblink('subtotal_a',
-   'INSERT INTO public.orders(request_key,customer_id,subtotal,shipping_amount,total)
-    SELECT ''test-p22-concurrent'',id,2,0,2 FROM public.customers
-    WHERE phone_e164=''+34600000022'' RETURNING id') AS x(id uuid);
- IF oid IS NULL THEN
-   SELECT id INTO oid FROM dblink('subtotal_a',
-     'SELECT id FROM public.orders WHERE request_key=''test-p22-concurrent''') AS x(id uuid);
- END IF;
- q1 := format($q$DO $b$ BEGIN
-   INSERT INTO public.order_items(order_id,product_key_snapshot,product_name_snapshot,
-     sale_mode_snapshot,quantity,unit_label_snapshot,pricing_status,unit_price_snapshot,line_total)
-   VALUES(%L::uuid,'test-p22-a','Concurrente A','unit',1,'unidad','estimated',1,1);
-   PERFORM pg_sleep(0.6);
-   SET CONSTRAINTS ALL IMMEDIATE;
- END $b$$q$,oid);
- q2 := format($q$DO $b$ BEGIN
-   INSERT INTO public.order_items(order_id,product_key_snapshot,product_name_snapshot,
-     sale_mode_snapshot,quantity,unit_label_snapshot,pricing_status,unit_price_snapshot,line_total)
-   VALUES(%L::uuid,'test-p22-b','Concurrente B','unit',1,'unidad','estimated',1,1);
-   PERFORM pg_sleep(0.6);
-   SET CONSTRAINTS ALL IMMEDIATE;
- END $b$$q$,oid);
- PERFORM dblink_send_query('subtotal_a',q1);
- PERFORM dblink_send_query('subtotal_b',q2);
- PERFORM * FROM dblink_get_result('subtotal_a') AS x(status text);
- PERFORM * FROM dblink_get_result('subtotal_b') AS x(status text);
- PERFORM dblink_disconnect('subtotal_a');
- PERFORM dblink_disconnect('subtotal_b');
- ok:=true;
- PERFORM pg_temp.record_test('P22',ok,'dos sesiones independientes completaron sin violar el subtotal');
+  connstr := 'dbname=' || current_database() || ' user=' || current_user;
+  PERFORM dblink_connect('subtotal_a',connstr);
+  PERFORM dblink_connect('subtotal_b',connstr);
+
+  PERFORM dblink_exec('subtotal_a',
+    'INSERT INTO public.customers(phone_e164,display_name) VALUES(''+34600000022'',''Fixture concurrencia'')');
+  PERFORM dblink_exec('subtotal_a',
+    'INSERT INTO public.orders(request_key,customer_id,subtotal,shipping_amount,total)
+     SELECT ''test-p22-concurrent'',id,0,0,0 FROM public.customers
+     WHERE phone_e164=''+34600000022''');
+
+  SELECT id INTO oid FROM dblink('subtotal_a',
+    'SELECT id FROM public.orders WHERE request_key=''test-p22-concurrent''') AS x(id uuid);
+
+  PERFORM dblink_exec('subtotal_a', $cmd$
+    CREATE OR REPLACE FUNCTION public.test_concurrent_item_insert(
+      p_order_id uuid, p_key text, p_pause double precision
+    ) RETURNS boolean LANGUAGE plpgsql AS $body$
+    BEGIN
+      INSERT INTO public.order_items(order_id,product_key_snapshot,product_name_snapshot,
+        sale_mode_snapshot,quantity,unit_label_snapshot,pricing_status,unit_price_snapshot,line_total)
+      VALUES(p_order_id,p_key,p_key,'unit',1,'unidad','estimated',1,1);
+      IF p_pause > 0 THEN PERFORM pg_sleep(p_pause); END IF;
+      UPDATE public.orders SET subtotal=subtotal+1,total=total+1 WHERE id=p_order_id;
+      RETURN true;
+    END
+    $body$;
+  $cmd$);
+
+  q1 := format('SELECT public.test_concurrent_item_insert(%L::uuid,%L,1.5)',
+    oid,'test-p22-a');
+  q2 := format('SELECT public.test_concurrent_item_insert(%L::uuid,%L,0)',
+    oid,'test-p22-b');
+
+  PERFORM dblink_send_query('subtotal_a',q1);
+  PERFORM pg_sleep(0.25);
+  PERFORM dblink_send_query('subtotal_b',q2);
+  PERFORM pg_sleep(0.25);
+  b_busy := dblink_is_busy('subtotal_b') = 1;
+
+  SELECT ok INTO a_ok FROM dblink_get_result('subtotal_a') AS x(ok boolean);
+  SELECT ok INTO b_ok FROM dblink_get_result('subtotal_b') AS x(ok boolean);
+
+  PERFORM dblink_exec('subtotal_a',
+    'DROP FUNCTION public.test_concurrent_item_insert(uuid,text,double precision)');
+  PERFORM dblink_disconnect('subtotal_a');
+  PERFORM dblink_disconnect('subtotal_b');
+
+  SELECT subtotal INTO final_subtotal FROM public.orders WHERE id=oid;
+  SELECT COALESCE(SUM(line_total),0) INTO final_lines
+    FROM public.order_items WHERE order_id=oid;
+
+  PERFORM pg_temp.record_test('P22',
+    COALESCE(a_ok,false) AND COALESCE(b_ok,false) AND b_busy
+      AND final_subtotal=2 AND final_lines=2,
+    format('sesión A=%s; sesión B=%s; B esperó bloqueo=%s; subtotal=%s; líneas=%s',
+      a_ok,b_ok,b_busy,final_subtotal,final_lines));
 END $suite$;
 
 \echo '--- RESULTADOS ---'
