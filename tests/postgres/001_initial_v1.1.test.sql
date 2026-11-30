@@ -70,14 +70,14 @@ BEGIN
  BEGIN
   INSERT INTO orders(request_key,customer_id,status,subtotal,shipping_amount,total)
   VALUES('test-p05-invalid',c,'confirmed',0,0,0);
- EXCEPTION WHEN OTHERS THEN rejected:=true;
+ EXCEPTION WHEN raise_exception THEN rejected:=true;
  END;
  PERFORM pg_temp.record_test('P05',rejected,'confirmed inicial rechazado');
  rejected:=false;
  BEGIN
   INSERT INTO orders(request_key,customer_id,status,payment_status,subtotal,shipping_amount,total)
   VALUES('test-p06-invalid-payment',c,'draft','paid',0,0,0);
- EXCEPTION WHEN OTHERS THEN rejected:=true;
+ EXCEPTION WHEN raise_exception THEN rejected:=true;
  END;
  PERFORM pg_temp.record_test('P06',rejected,'paid como estado de pago inicial rechazado');
 END $$;
@@ -106,11 +106,8 @@ DO $$
 DECLARE oid uuid; v_actor text; v_reason text; ok boolean:=false; bad boolean:=false;
 BEGIN
  SELECT id INTO oid FROM orders WHERE request_key='test-p04-pending';
- BEGIN
-  PERFORM correct_order_status(oid,'processing','admin-test','Correccion administrativa de prueba');
-  ok:=true;
- EXCEPTION WHEN OTHERS THEN ok:=false;
- END;
+ PERFORM correct_order_status(oid,'processing','admin-test','Correccion administrativa de prueba');
+ ok:=true;
  SELECT actor_id,reason INTO v_actor,v_reason FROM order_status_history
  WHERE order_id=oid AND from_status='pending_confirmation' AND to_status='processing'
  ORDER BY created_at DESC LIMIT 1;
@@ -118,7 +115,7 @@ BEGIN
  AND v_reason='Correccion administrativa de prueba','corrección excepcional con auditoría');
  BEGIN
   PERFORM correct_order_status(oid,'ready','admin-test','corto');
- EXCEPTION WHEN OTHERS THEN bad:=true;
+ EXCEPTION WHEN raise_exception THEN bad:=true;
  END;
  PERFORM pg_temp.record_test('P10',bad,'motivo inferior a 10 caracteres rechazado');
 END $$;
@@ -214,25 +211,22 @@ BEGIN
 END $$;
 
 -- P17: línea weight quote_required sin precio/kg conocido.
--- Se espera FAIL con la restricción actual de v1.1: exige price_per_kg_snapshot.
+-- Se espera PASS: quote_required permite peso conocido sin precio/kg inventado.
 DO $$
 DECLARE c uuid; oid uuid; accepted boolean:=false;
 BEGIN
  SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
  INSERT INTO orders(request_key,customer_id,pricing_status,subtotal,shipping_amount,total,shipping_quote_status)
  VALUES('test-p17-weight-quote',c,'quote_required',NULL,NULL,NULL,'quote_required') RETURNING id INTO oid;
- BEGIN
-  INSERT INTO order_items(order_id,product_key_snapshot,product_name_snapshot,sale_mode_snapshot,
-  quantity,unit_label_snapshot,weight_grams_per_unit,price_per_kg_snapshot,
-  pricing_status,unit_price_snapshot,line_total)
-  VALUES(oid,'test-weight','Peso pendiente de cotización','weight',1,'21 kg',21000,NULL,
-  'quote_required',NULL,NULL);
-  accepted:=true;
- EXCEPTION WHEN check_violation THEN accepted:=false;
- END;
+ INSERT INTO order_items(order_id,product_key_snapshot,product_name_snapshot,sale_mode_snapshot,
+ quantity,unit_label_snapshot,weight_grams_per_unit,price_per_kg_snapshot,
+ pricing_status,unit_price_snapshot,line_total)
+ VALUES(oid,'test-weight','Peso pendiente de cotización','weight',1,'21 kg',21000,NULL,
+ 'quote_required',NULL,NULL);
+ accepted:=true;
  PERFORM pg_temp.record_test('P17',accepted,
  CASE WHEN accepted THEN 'línea weight quote_required sin precio/kg aceptada'
- ELSE 'DEFECTO: order_item_measure_snapshot exige precio/kg aunque quote_required' END);
+ ELSE 'La línea de peso pendiente de cotización fue aceptada' END);
 END $$;
 
 \echo '--- RESULTADOS ---'
