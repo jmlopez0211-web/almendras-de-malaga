@@ -271,21 +271,35 @@ BEGIN
  PERFORM pg_temp.record_test('P19',ok,'movimiento valida pedido origen y destino');
 END $suite$;
 
--- P20: precio de productos conocido y envío pendiente; total prematuro rechazado.
+-- P20: pricing_status y shipping_quote_status son ejes relacionados pero independientes.
 DO $suite$
-DECLARE c uuid; ok boolean:=true; oid uuid;
+DECLARE
+  c uuid;
+  valid_rows integer:=0;
+  invalid_rejected boolean:=false;
 BEGIN
- SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
- INSERT INTO orders(request_key,customer_id,pricing_status,subtotal,shipping_amount,total,shipping_quote_status)
- VALUES('test-p20-products-priced-shipping-quote',c,'estimated',10,NULL,NULL,'quote_required')
- RETURNING id INTO oid;
- BEGIN
+  SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
+
   INSERT INTO orders(request_key,customer_id,pricing_status,subtotal,shipping_amount,total,shipping_quote_status)
-  VALUES('test-p20-invalid-quote-shipping-total',c,'confirmed',10,2,12,'quote_required');
-  ok:=false;
- EXCEPTION WHEN check_violation THEN NULL;
- END;
- PERFORM pg_temp.record_test('P20',ok,'productos con precio y envío pendiente admitidos; total prematuro rechazado');
+  VALUES
+    ('test-p20-estimated-not-applicable',c,'estimated',10,0,10,'not_applicable'),
+    ('test-p20-estimated-provisional',c,'estimated',10,2,12,'provisional'),
+    ('test-p20-estimated-shipping-quote',c,'estimated',10,NULL,NULL,'quote_required'),
+    ('test-p20-products-quote-shipping-confirmed',c,'quote_required',NULL,2,NULL,'confirmed'),
+    ('test-p20-confirmed-all',c,'confirmed',10,2,12,'confirmed');
+  GET DIAGNOSTICS valid_rows = ROW_COUNT;
+
+  BEGIN
+    INSERT INTO orders(request_key,customer_id,pricing_status,subtotal,shipping_amount,total,shipping_quote_status)
+    VALUES('test-p20-invalid-confirmed-provisional',c,'confirmed',10,2,12,'provisional');
+  EXCEPTION WHEN check_violation THEN
+    invalid_rejected:=true;
+  END;
+
+  PERFORM pg_temp.record_test('P20',
+    valid_rows=5 AND invalid_rejected,
+    format('combinaciones válidas=%s/5; confirmed+provisional rechazado=%s',
+      valid_rows,invalid_rejected));
 END $suite$;
 
 -- P21: rol de aplicación con EXECUTE permitido y DML directo sobre auditoría denegado.
@@ -373,6 +387,9 @@ BEGIN
 
   SELECT ok INTO a_ok FROM dblink_get_result('subtotal_a') AS x(ok boolean);
   SELECT ok INTO b_ok FROM dblink_get_result('subtotal_b') AS x(ok boolean);
+  -- Consume el resultado final vacío de cada conexión asíncrona antes de reutilizarla.
+  PERFORM * FROM dblink_get_result('subtotal_a') AS x(ok boolean);
+  PERFORM * FROM dblink_get_result('subtotal_b') AS x(ok boolean);
 
   SELECT subtotal, lines_total INTO final_subtotal, final_lines
   FROM dblink('subtotal_a', format(
