@@ -331,19 +331,25 @@ BEGIN
    'Función SECURITY DEFINER ejecutable; DML directo de auditoría denegado');
 END $suite$;
 
--- P22: dos conexiones independientes comprueban el bloqueo previo a modificar líneas.
--- La sesión A mantiene el bloqueo del pedido durante una pausa; la sesión B debe esperar.
+-- P22: concurrencia en order_items y correct_order_status con dos conexiones independientes.
 DO $suite$
 DECLARE
   connstr text;
   oid uuid;
+  status_oid uuid;
   q1 text;
   q2 text;
   a_ok boolean;
   b_ok boolean;
   b_busy boolean;
+  status_a_ok boolean;
+  status_b_ok boolean;
+  status_b_busy boolean;
   final_subtotal numeric(12,2);
   final_lines numeric(12,2);
+  final_status text;
+  correction_count bigint;
+  transition_count bigint;
 BEGIN
   connstr := 'dbname=' || current_database() || ' user=' || current_user;
   PERFORM dblink_connect('subtotal_a',connstr);
@@ -353,11 +359,11 @@ BEGIN
     'INSERT INTO public.customers(phone_e164,display_name) VALUES(''+34600000022'',''Fixture concurrencia'')');
   PERFORM dblink_exec('subtotal_a',
     'INSERT INTO public.orders(request_key,customer_id,subtotal,shipping_amount,total)
-     SELECT ''test-p22-concurrent'',id,0,0,0 FROM public.customers
+     SELECT ''test-p22-concurrent-items'',id,0,0,0 FROM public.customers
      WHERE phone_e164=''+34600000022''');
 
   SELECT id INTO oid FROM dblink('subtotal_a',
-    'SELECT id FROM public.orders WHERE request_key=''test-p22-concurrent''') AS x(id uuid);
+    'SELECT id FROM public.orders WHERE request_key=''test-p22-concurrent-items''') AS x(id uuid);
 
   PERFORM dblink_exec('subtotal_a', $cmd$
     CREATE OR REPLACE FUNCTION public.test_concurrent_item_insert(
@@ -375,9 +381,9 @@ BEGIN
   $cmd$);
 
   q1 := format('SELECT public.test_concurrent_item_insert(%L::uuid,%L,1.5)',
-    oid,'test-p22-a');
+    oid,'test-p22-item-a');
   q2 := format('SELECT public.test_concurrent_item_insert(%L::uuid,%L,0)',
-    oid,'test-p22-b');
+    oid,'test-p22-item-b');
 
   PERFORM dblink_send_query('subtotal_a',q1);
   PERFORM pg_sleep(0.35);
@@ -387,7 +393,6 @@ BEGIN
 
   SELECT ok INTO a_ok FROM dblink_get_result('subtotal_a') AS x(ok boolean);
   SELECT ok INTO b_ok FROM dblink_get_result('subtotal_b') AS x(ok boolean);
-  -- Consume el resultado final vacío de cada conexión asíncrona antes de reutilizarla.
   PERFORM * FROM dblink_get_result('subtotal_a') AS x(ok boolean);
   PERFORM * FROM dblink_get_result('subtotal_b') AS x(ok boolean);
 
@@ -398,34 +403,89 @@ BEGIN
       WHERE o.id=%L::uuid GROUP BY o.subtotal',oid
   )) AS x(subtotal numeric(12,2), lines_total numeric(12,2));
 
-  -- El fixture remoto se limpia en una transacción propia; también se borran
-  -- los historiales generados por los triggers de inserción inicial.
+  -- Segunda pareja: ambas transacciones intentan la misma transición excepcional.
+  PERFORM dblink_exec('subtotal_a',
+    'INSERT INTO public.orders(request_key,customer_id,status,subtotal,shipping_amount,total)
+     SELECT ''test-p22-concurrent-status'',id,''pending_confirmation'',0,0,0
+       FROM public.customers WHERE phone_e164=''+34600000022''');
+  SELECT id INTO status_oid FROM dblink('subtotal_a',
+    'SELECT id FROM public.orders WHERE request_key=''test-p22-concurrent-status''') AS x(id uuid);
+
+  PERFORM dblink_exec('subtotal_a', $cmd$
+    CREATE OR REPLACE FUNCTION public.test_concurrent_status_correction(
+      p_order_id uuid, p_actor text, p_pause double precision
+    ) RETURNS boolean LANGUAGE plpgsql AS $body$
+    BEGIN
+      PERFORM public.correct_order_status(
+        p_order_id,'processing',p_actor,'Prueba concurrente de corrección administrativa'
+      );
+      IF p_pause > 0 THEN PERFORM pg_sleep(p_pause); END IF;
+      RETURN true;
+    EXCEPTION WHEN raise_exception THEN
+      RETURN false;
+    END
+    $body$;
+  $cmd$);
+
+  q1 := format('SELECT public.test_concurrent_status_correction(%L::uuid,%L,1.5)',
+    status_oid,'admin-a');
+  q2 := format('SELECT public.test_concurrent_status_correction(%L::uuid,%L,0)',
+    status_oid,'admin-b');
+  PERFORM dblink_send_query('subtotal_a',q1);
+  PERFORM pg_sleep(0.35);
+  PERFORM dblink_send_query('subtotal_b',q2);
+  PERFORM pg_sleep(0.25);
+  status_b_busy := dblink_is_busy('subtotal_b') = 1;
+
+  SELECT ok INTO status_a_ok FROM dblink_get_result('subtotal_a') AS x(ok boolean);
+  SELECT ok INTO status_b_ok FROM dblink_get_result('subtotal_b') AS x(ok boolean);
+  PERFORM * FROM dblink_get_result('subtotal_a') AS x(ok boolean);
+  PERFORM * FROM dblink_get_result('subtotal_b') AS x(ok boolean);
+
+  SELECT current_status, corrections, transitions
+    INTO final_status, correction_count, transition_count
+  FROM dblink('subtotal_a', format(
+    'SELECT o.status,
+       (SELECT count(*) FROM public.order_admin_corrections c WHERE c.order_id=o.id),
+       (SELECT count(*) FROM public.order_status_history h
+         WHERE h.order_id=o.id AND h.from_status=''pending_confirmation''
+           AND h.to_status=''processing'')
+     FROM public.orders o WHERE o.id=%L::uuid',status_oid
+  )) AS x(current_status text,corrections bigint,transitions bigint);
+
+  -- Los fixtures remotos y sus historiales se eliminan en una única transacción.
   PERFORM dblink_exec('subtotal_a','BEGIN');
   PERFORM dblink_exec('subtotal_a',format(
     'UPDATE public.orders SET subtotal=0,total=0 WHERE id=%L::uuid',oid));
   PERFORM dblink_exec('subtotal_a',format(
     'DELETE FROM public.order_items WHERE order_id=%L::uuid',oid));
   PERFORM dblink_exec('subtotal_a',format(
-    'DELETE FROM public.order_status_history WHERE order_id=%L::uuid',oid));
+    'DELETE FROM public.order_admin_corrections WHERE order_id IN (%L::uuid,%L::uuid)',oid,status_oid));
   PERFORM dblink_exec('subtotal_a',format(
-    'DELETE FROM public.order_payment_history WHERE order_id=%L::uuid',oid));
+    'DELETE FROM public.order_status_history WHERE order_id IN (%L::uuid,%L::uuid)',oid,status_oid));
   PERFORM dblink_exec('subtotal_a',format(
-    'DELETE FROM public.order_admin_corrections WHERE order_id=%L::uuid',oid));
+    'DELETE FROM public.order_payment_history WHERE order_id IN (%L::uuid,%L::uuid)',oid,status_oid));
   PERFORM dblink_exec('subtotal_a',format(
-    'DELETE FROM public.orders WHERE id=%L::uuid',oid));
+    'DELETE FROM public.orders WHERE id IN (%L::uuid,%L::uuid)',oid,status_oid));
   PERFORM dblink_exec('subtotal_a',
     'DELETE FROM public.customers WHERE phone_e164=''+34600000022''');
   PERFORM dblink_exec('subtotal_a','COMMIT');
   PERFORM dblink_exec('subtotal_a',
     'DROP FUNCTION public.test_concurrent_item_insert(uuid,text,double precision)');
+  PERFORM dblink_exec('subtotal_a',
+    'DROP FUNCTION public.test_concurrent_status_correction(uuid,text,double precision)');
   PERFORM dblink_disconnect('subtotal_a');
   PERFORM dblink_disconnect('subtotal_b');
 
   PERFORM pg_temp.record_test('P22',
     COALESCE(a_ok,false) AND COALESCE(b_ok,false) AND b_busy
-      AND final_subtotal=2 AND final_lines=2,
-    format('sesión A=%s; sesión B=%s; B esperó bloqueo=%s; subtotal=%s; líneas=%s',
-      a_ok,b_ok,b_busy,final_subtotal,final_lines));
+      AND final_subtotal=2 AND final_lines=2
+      AND COALESCE(status_a_ok,false) AND NOT COALESCE(status_b_ok,true)
+      AND status_b_busy AND final_status='processing'
+      AND correction_count=1 AND transition_count=1,
+    format('líneas: A=%s B=%s espera=%s subtotal=%s líneas=%s; corrección: A=%s B=%s espera=%s estado=%s correcciones=%s transiciones=%s',
+      a_ok,b_ok,b_busy,final_subtotal,final_lines,status_a_ok,status_b_ok,
+      status_b_busy,final_status,correction_count,transition_count));
 END $suite$;
 
 \echo '--- RESULTADOS ---'
