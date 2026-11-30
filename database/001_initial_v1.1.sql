@@ -321,7 +321,7 @@ CREATE INDEX IF NOT EXISTS ix_order_items_product
 -- Bloquea el/los pedidos padre antes de cambiar líneas. En movimientos
 -- bloquea ambos UUID en orden estable para reducir interbloqueos.
 CREATE OR REPLACE FUNCTION lock_order_item_parent_orders()
-RETURNS TRIGGER LANGUAGE plpgsql AS $
+RETURNS TRIGGER LANGUAGE plpgsql AS $lock$
 DECLARE
   v_order_ids UUID[];
   v_order_id UUID;
@@ -346,7 +346,7 @@ BEGIN
   IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
   RETURN NEW;
 END;
-$;
+$lock$;
 
 DROP TRIGGER IF EXISTS trg_order_items_lock_parent ON order_items;
 CREATE TRIGGER trg_order_items_lock_parent
