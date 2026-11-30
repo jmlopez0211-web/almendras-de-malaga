@@ -318,6 +318,42 @@ CREATE INDEX IF NOT EXISTS ix_order_items_order
 CREATE INDEX IF NOT EXISTS ix_order_items_product
   ON order_items (product_id);
 
+-- Bloquea el/los pedidos padre antes de cambiar líneas. En movimientos
+-- bloquea ambos UUID en orden estable para reducir interbloqueos.
+CREATE OR REPLACE FUNCTION lock_order_item_parent_orders()
+RETURNS TRIGGER LANGUAGE plpgsql AS $
+DECLARE
+  v_order_ids UUID[];
+  v_order_id UUID;
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    v_order_ids := ARRAY[NEW.order_id];
+  ELSIF TG_OP = 'DELETE' THEN
+    v_order_ids := ARRAY[OLD.order_id];
+  ELSIF TG_OP = 'UPDATE' THEN
+    v_order_ids := ARRAY[OLD.order_id, NEW.order_id];
+  ELSE
+    RAISE EXCEPTION 'Operación no soportada en order_items: %', TG_OP;
+  END IF;
+
+  FOR v_order_id IN
+    SELECT DISTINCT x FROM unnest(v_order_ids) AS u(x)
+    WHERE x IS NOT NULL ORDER BY x
+  LOOP
+    PERFORM 1 FROM public.orders WHERE id = v_order_id FOR UPDATE;
+  END LOOP;
+
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END;
+$;
+
+DROP TRIGGER IF EXISTS trg_order_items_lock_parent ON order_items;
+CREATE TRIGGER trg_order_items_lock_parent
+BEFORE INSERT OR UPDATE OR DELETE ON order_items
+FOR EACH ROW EXECUTE FUNCTION lock_order_item_parent_orders();
+
+
 -- Auditoría de correcciones excepcionales. DML directo revocado a PUBLIC;
 -- la aplicación solo debe recibir EXECUTE sobre correct_order_status tras autenticar al administrador.
 CREATE TABLE IF NOT EXISTS order_admin_corrections (
