@@ -285,7 +285,12 @@ CREATE TABLE IF NOT EXISTS order_items (
   CONSTRAINT order_item_measure_snapshot CHECK (
     (sale_mode_snapshot = 'weight'
       AND weight_grams_per_unit IS NOT NULL AND weight_grams_per_unit > 0
-      AND price_per_kg_snapshot IS NOT NULL AND price_per_kg_snapshot >= 0)
+      AND (
+        (pricing_status = 'quote_required' AND price_per_kg_snapshot IS NULL)
+        OR
+        (pricing_status IN ('estimated', 'confirmed')
+          AND price_per_kg_snapshot IS NOT NULL AND price_per_kg_snapshot >= 0)
+      ))
     OR
     (sale_mode_snapshot = 'fixed_pack'
       AND weight_grams_per_unit IS NOT NULL AND weight_grams_per_unit > 0
@@ -567,8 +572,24 @@ CREATE OR REPLACE FUNCTION assert_order_subtotal_matches_items()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
 DECLARE v_order_id UUID; v_pricing_status TEXT; v_subtotal NUMERIC(12,2); v_items_total NUMERIC(12,2); v_quote_lines BIGINT;
 BEGIN
-  v_order_id := CASE WHEN TG_TABLE_NAME = 'orders' THEN COALESCE(NEW.id, OLD.id)
-                     ELSE COALESCE(NEW.order_id, OLD.order_id) END;
+  -- NEW/OLD son registros dinámicos: separar las tablas evita acceder a
+  -- columnas que no existen en el tipo de registro de la tabla disparadora.
+  IF TG_TABLE_NAME = 'orders' THEN
+    IF TG_OP = 'DELETE' THEN
+      v_order_id := OLD.id;
+    ELSE
+      v_order_id := NEW.id;
+    END IF;
+  ELSIF TG_TABLE_NAME = 'order_items' THEN
+    IF TG_OP = 'DELETE' THEN
+      v_order_id := OLD.order_id;
+    ELSE
+      v_order_id := NEW.order_id;
+    END IF;
+  ELSE
+    RAISE EXCEPTION 'Tabla no soportada en validación de subtotal: %', TG_TABLE_NAME;
+  END IF;
+
   SELECT pricing_status, subtotal INTO v_pricing_status, v_subtotal
   FROM orders WHERE id = v_order_id;
   IF NOT FOUND THEN RETURN NULL; END IF;
