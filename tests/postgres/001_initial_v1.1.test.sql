@@ -1,5 +1,6 @@
 \set ON_ERROR_STOP on
 \echo 'Almendras de Málaga - PostgreSQL v1.1 integration tests'
+CREATE EXTENSION IF NOT EXISTS dblink;
 BEGIN;
 CREATE TEMP TABLE test_results(test_id text PRIMARY KEY,result text NOT NULL CHECK(result IN ('PASS','FAIL')),detail text NOT NULL);
 CREATE FUNCTION pg_temp.record_test(p_id text,p_ok boolean,p_detail text)
@@ -228,6 +229,123 @@ BEGIN
  CASE WHEN accepted THEN 'línea weight quote_required sin precio/kg aceptada'
  ELSE 'La línea de peso pendiente de cotización fue aceptada' END);
 END $$;
+
+
+-- P18: al borrar una línea se valida el pedido padre y el subtotal restante.
+DO $
+DECLARE c uuid; oid uuid; ok boolean:=false;
+BEGIN
+ SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
+ INSERT INTO orders(request_key,customer_id,subtotal,shipping_amount,total)
+ VALUES('test-p18-delete-line',c,5,0,5) RETURNING id INTO oid;
+ INSERT INTO order_items(order_id,product_key_snapshot,product_name_snapshot,
+ sale_mode_snapshot,quantity,unit_label_snapshot,pricing_status,unit_price_snapshot,line_total)
+ VALUES(oid,'test-p18-a','Línea A','unit',1,'unidad','estimated',2,2),
+       (oid,'test-p18-b','Línea B','unit',1,'unidad','estimated',3,3);
+ DELETE FROM order_items WHERE order_id=oid AND product_key_snapshot='test-p18-a';
+ UPDATE orders SET subtotal=3,total=3 WHERE id=oid;
+ SET CONSTRAINTS ALL IMMEDIATE;
+ ok:=true;
+ SET CONSTRAINTS ALL DEFERRED;
+ PERFORM pg_temp.record_test('P18',ok,'borrado de línea valida el subtotal restante');
+END $;
+
+-- P19: mover una línea valida tanto el pedido de origen como el de destino.
+DO $
+DECLARE c uuid; old_oid uuid; new_oid uuid; ok boolean:=false;
+BEGIN
+ SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
+ INSERT INTO orders(request_key,customer_id,subtotal,shipping_amount,total)
+ VALUES('test-p19-source',c,5,0,5) RETURNING id INTO old_oid;
+ INSERT INTO orders(request_key,customer_id,subtotal,shipping_amount,total)
+ VALUES('test-p19-dest',c,0,0,0) RETURNING id INTO new_oid;
+ INSERT INTO order_items(order_id,product_key_snapshot,product_name_snapshot,
+ sale_mode_snapshot,quantity,unit_label_snapshot,pricing_status,unit_price_snapshot,line_total)
+ VALUES(old_oid,'test-p19-a','Línea trasladable','unit',1,'unidad','estimated',5,5);
+ UPDATE order_items SET order_id=new_oid WHERE order_id=old_oid;
+ UPDATE orders SET subtotal=0,total=0 WHERE id=old_oid;
+ UPDATE orders SET subtotal=5,total=5 WHERE id=new_oid;
+ SET CONSTRAINTS ALL IMMEDIATE;
+ ok:=true;
+ SET CONSTRAINTS ALL DEFERRED;
+ PERFORM pg_temp.record_test('P19',ok,'movimiento valida pedido origen y destino');
+END $;
+
+-- P20: precio de productos conocido y envío pendiente; total prematuro rechazado.
+DO $
+DECLARE c uuid; ok boolean:=true; oid uuid;
+BEGIN
+ SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
+ INSERT INTO orders(request_key,customer_id,pricing_status,subtotal,shipping_amount,total,shipping_quote_status)
+ VALUES('test-p20-products-priced-shipping-quote',c,'estimated',10,NULL,NULL,'quote_required')
+ RETURNING id INTO oid;
+ BEGIN
+  INSERT INTO orders(request_key,customer_id,pricing_status,subtotal,shipping_amount,total,shipping_quote_status)
+  VALUES('test-p20-invalid-quote-shipping-total',c,'confirmed',10,2,12,'quote_required');
+  ok:=false;
+ EXCEPTION WHEN check_violation THEN NULL;
+ END;
+ PERFORM pg_temp.record_test('P20',ok,'productos con precio y envío pendiente admitidos; total prematuro rechazado');
+END $;
+
+-- P21: rol de aplicación con EXECUTE permitido y DML directo sobre auditoría denegado.
+DO $
+DECLARE c uuid; oid uuid; can_exec boolean; direct_write_denied boolean:=false;
+BEGIN
+ SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
+ INSERT INTO orders(request_key,customer_id,status,subtotal,shipping_amount,total)
+ VALUES('test-p21-role',c,'pending_confirmation',0,0,0) RETURNING id INTO oid;
+ IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='almendras_test_app') THEN
+   CREATE ROLE almendras_test_app NOLOGIN;
+ END IF;
+ REVOKE ALL ON public.order_admin_corrections FROM almendras_test_app;
+ GRANT EXECUTE ON FUNCTION public.correct_order_status(UUID,TEXT,TEXT,TEXT) TO almendras_test_app;
+ SET LOCAL ROLE almendras_test_app;
+ SELECT has_function_privilege(current_user,
+   'public.correct_order_status(uuid,text,text,text)','EXECUTE') INTO can_exec;
+ BEGIN
+   INSERT INTO public.order_admin_corrections(order_id,from_status,to_status,actor_id,reason)
+   VALUES(oid,'pending_confirmation','processing','app-test','Intento directo no autorizado');
+ EXCEPTION WHEN insufficient_privilege THEN direct_write_denied:=true;
+ END;
+ RESET ROLE;
+ PERFORM pg_temp.record_test('P21',can_exec AND direct_write_denied,
+   'EXECUTE concedido; DML directo sobre auditoría denegado');
+END $;
+
+-- P22: dos conexiones independientes insertan líneas simultáneamente en el mismo pedido.
+DO $
+DECLARE c uuid; oid uuid; connstr text; q1 text; q2 text; r1 text; r2 text; ok boolean:=false;
+BEGIN
+ SELECT id INTO c FROM customers WHERE phone_e164='+34600000001';
+ INSERT INTO orders(request_key,customer_id,subtotal,shipping_amount,total)
+ VALUES('test-p22-concurrent',c,2,0,2) RETURNING id INTO oid;
+ connstr := 'dbname=' || current_database() || ' user=' || current_user;
+ PERFORM dblink_connect('subtotal_a',connstr);
+ PERFORM dblink_connect('subtotal_b',connstr);
+ q1 := format($q$DO $b$ BEGIN
+   INSERT INTO public.order_items(order_id,product_key_snapshot,product_name_snapshot,
+     sale_mode_snapshot,quantity,unit_label_snapshot,pricing_status,unit_price_snapshot,line_total)
+   VALUES(%L::uuid,'test-p22-a','Concurrente A','unit',1,'unidad','estimated',1,1);
+   PERFORM pg_sleep(0.6);
+   SET CONSTRAINTS ALL IMMEDIATE;
+ END $b$q$,oid);
+ q2 := format($q$DO $b$ BEGIN
+   INSERT INTO public.order_items(order_id,product_key_snapshot,product_name_snapshot,
+     sale_mode_snapshot,quantity,unit_label_snapshot,pricing_status,unit_price_snapshot,line_total)
+   VALUES(%L::uuid,'test-p22-b','Concurrente B','unit',1,'unidad','estimated',1,1);
+   PERFORM pg_sleep(0.6);
+   SET CONSTRAINTS ALL IMMEDIATE;
+ END $b$q$,oid);
+ PERFORM dblink_send_query('subtotal_a',q1);
+ PERFORM dblink_send_query('subtotal_b',q2);
+ SELECT status INTO r1 FROM dblink_get_result('subtotal_a') AS x(status text);
+ SELECT status INTO r2 FROM dblink_get_result('subtotal_b') AS x(status text);
+ PERFORM dblink_disconnect('subtotal_a');
+ PERFORM dblink_disconnect('subtotal_b');
+ ok:=r1='DO' AND r2='DO';
+ PERFORM pg_temp.record_test('P22',ok,format('dos sesiones concurrentes finalizaron: %s / %s',r1,r2));
+END $;
 
 \echo '--- RESULTADOS ---'
 SELECT test_id,result,detail FROM test_results ORDER BY test_id;
