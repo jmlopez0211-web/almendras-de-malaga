@@ -366,7 +366,7 @@ BEGIN
     oid,'test-p22-b');
 
   PERFORM dblink_send_query('subtotal_a',q1);
-  PERFORM pg_sleep(0.25);
+  PERFORM pg_sleep(0.35);
   PERFORM dblink_send_query('subtotal_b',q2);
   PERFORM pg_sleep(0.25);
   b_busy := dblink_is_busy('subtotal_b') = 1;
@@ -374,14 +374,35 @@ BEGIN
   SELECT ok INTO a_ok FROM dblink_get_result('subtotal_a') AS x(ok boolean);
   SELECT ok INTO b_ok FROM dblink_get_result('subtotal_b') AS x(ok boolean);
 
+  SELECT subtotal, lines_total INTO final_subtotal, final_lines
+  FROM dblink('subtotal_a', format(
+    'SELECT o.subtotal, COALESCE(SUM(i.line_total),0)::numeric(12,2)
+       FROM public.orders o LEFT JOIN public.order_items i ON i.order_id=o.id
+      WHERE o.id=%L::uuid GROUP BY o.subtotal',oid
+  )) AS x(subtotal numeric(12,2), lines_total numeric(12,2));
+
+  -- El fixture remoto se limpia en una transacción propia; también se borran
+  -- los historiales generados por los triggers de inserción inicial.
+  PERFORM dblink_exec('subtotal_a','BEGIN');
+  PERFORM dblink_exec('subtotal_a',format(
+    'UPDATE public.orders SET subtotal=0,total=0 WHERE id=%L::uuid',oid));
+  PERFORM dblink_exec('subtotal_a',format(
+    'DELETE FROM public.order_items WHERE order_id=%L::uuid',oid));
+  PERFORM dblink_exec('subtotal_a',format(
+    'DELETE FROM public.order_status_history WHERE order_id=%L::uuid',oid));
+  PERFORM dblink_exec('subtotal_a',format(
+    'DELETE FROM public.order_payment_history WHERE order_id=%L::uuid',oid));
+  PERFORM dblink_exec('subtotal_a',format(
+    'DELETE FROM public.order_admin_corrections WHERE order_id=%L::uuid',oid));
+  PERFORM dblink_exec('subtotal_a',format(
+    'DELETE FROM public.orders WHERE id=%L::uuid',oid));
+  PERFORM dblink_exec('subtotal_a',
+    'DELETE FROM public.customers WHERE phone_e164=''+34600000022''');
+  PERFORM dblink_exec('subtotal_a','COMMIT');
   PERFORM dblink_exec('subtotal_a',
     'DROP FUNCTION public.test_concurrent_item_insert(uuid,text,double precision)');
   PERFORM dblink_disconnect('subtotal_a');
   PERFORM dblink_disconnect('subtotal_b');
-
-  SELECT subtotal INTO final_subtotal FROM public.orders WHERE id=oid;
-  SELECT COALESCE(SUM(line_total),0) INTO final_lines
-    FROM public.order_items WHERE order_id=oid;
 
   PERFORM pg_temp.record_test('P22',
     COALESCE(a_ok,false) AND COALESCE(b_ok,false) AND b_busy
