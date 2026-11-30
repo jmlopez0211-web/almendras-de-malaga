@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   postgres-tests:
-    name: PostgreSQL migration and P01-P17
+    name: PostgreSQL migration and P01-P22
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -65,5 +65,5 @@ jobs:
           PY
           chmod +x tests/postgres/run.sh
 
-      - name: Ejecutar migración y pruebas P01-P17
+      - name: Ejecutar migración y pruebas P01-P22
         run: ./tests/postgres/run.sh
