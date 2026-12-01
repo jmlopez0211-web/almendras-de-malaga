@@ -18,7 +18,7 @@ test("el webhook de WhatsApp no invoca el proveedor PostgreSQL del canal web", a
   try {
     const payload=JSON.stringify({entry:[{changes:[{value:{messages:[{id:"wamid-test-1",from:"34600000000",type:"text",text:{body:"Hola"}}]}}]}]});
     const signature="sha256="+crypto.createHmac("sha256","secret").update(payload).digest("hex");
-    const result=await fetch("http://127.0.0.1:"+server.address().port+"/webhook/whatsapp",{method:"POST",headers:{"content-type":"application/json","x-hub-signature-256":signature},body:payload});
+    const result=await originalFetch("http://127.0.0.1:"+server.address().port+"/webhook/whatsapp",{method:"POST",headers:{"content-type":"application/json","x-hub-signature-256":signature},body:payload});
     assert.equal(result.status,200);
     await new Promise(resolve=>setTimeout(resolve,50));
     assert.equal(catalogLoads,0);
