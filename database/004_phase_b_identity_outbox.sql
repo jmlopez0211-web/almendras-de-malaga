@@ -265,6 +265,12 @@ BEGIN
      OR p_message_body IS NULL OR length(p_message_body) NOT BETWEEN 1 AND 1000 THEN
     RAISE EXCEPTION 'Solicitud de verificación no válida';
   END IF;
+  IF (SELECT count(*) FROM public.web_auth_challenges
+      WHERE phone_e164=p_phone_e164 AND created_at>now()-interval '1 hour') >= 3 THEN
+    RAISE EXCEPTION 'Se ha alcanzado el límite de códigos de verificación para este teléfono';
+  END IF;
+  UPDATE public.web_auth_challenges SET consumed_at=now()
+  WHERE phone_e164=p_phone_e164 AND consumed_at IS NULL;
   INSERT INTO public.web_auth_challenges(phone_e164,code_sha256,expires_at)
   VALUES(p_phone_e164,p_code_sha256,now()+interval '10 minutes')
   RETURNING id INTO v_challenge_id;
@@ -427,14 +433,30 @@ $function$;
 
 CREATE OR REPLACE FUNCTION public.claim_notification_outbox(p_worker TEXT,p_limit INTEGER DEFAULT 20)
 RETURNS TABLE(outbox_id UUID,message_id UUID,recipient_e164 TEXT,message_body TEXT,attempts INTEGER,aggregate_type TEXT,aggregate_id UUID)
-LANGUAGE sql SECURITY DEFINER
+LANGUAGE plpgsql SECURITY DEFINER
 SET search_path=pg_catalog,public
 AS $function$
+BEGIN
+  -- A worker crash after Graph accepted the request is ambiguous. Never resend
+  -- an expired "sending" lease automatically; leave it for reconciliation.
+  WITH expired AS (
+    UPDATE public.notification_outbox
+    SET status='reconciliation_required',locked_by=NULL,locked_until=NULL,
+        last_error=COALESCE(last_error,'El worker perdió el lease durante un envío; conciliación manual requerida')
+    WHERE status='sending' AND locked_until<now()
+    RETURNING message_id
+  )
+  UPDATE public.messages m SET delivery_status='reconciliation_required',
+    error_detail='El worker perdió el lease durante un envío; conciliación manual requerida'
+  FROM expired e WHERE m.id=e.message_id;
+
+  RETURN QUERY
   WITH picked AS (
     SELECT id FROM public.notification_outbox
-    WHERE (status IN ('queued','retry') OR (status='sending' AND locked_until<now()))
+    WHERE status IN ('queued','retry')
       AND available_at<=now() AND attempts<max_attempts
-    ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT LEAST(GREATEST(p_limit,1),100)
+    ORDER BY created_at,id
+    FOR UPDATE SKIP LOCKED LIMIT LEAST(GREATEST(p_limit,1),100)
   ),
   claimed AS (
     UPDATE public.notification_outbox o
@@ -446,9 +468,11 @@ AS $function$
   marked AS (
     UPDATE public.messages m SET delivery_status='sending',send_attempts=m.send_attempts+1
     FROM claimed c WHERE m.id=c.message_id
+    RETURNING m.id
   )
   SELECT c.id,c.message_id,c.recipient_e164,m.body,c.attempts,c.aggregate_type,c.aggregate_id
-  FROM claimed c JOIN public.messages m ON m.id=c.message_id
+  FROM claimed c JOIN public.messages m ON m.id=c.message_id;
+END
 $function$;
 
 CREATE OR REPLACE FUNCTION public.complete_notification_outbox(
