@@ -4,15 +4,6 @@ on:
   push:
     branches:
       - feature/entrega-1.2-postgresql
-    paths:
-      - "AGENTS.md"
-      - "db/**"
-      - "scripts/import-catalog.js"
-      - "tests/catalog-contract.test.js"
-      - "database/001_initial_v1.1.sql"
-      - "data/catalog.js"
-      - "package.json"
-      - ".github/workflows/postgres-catalog-import.yml"
 
 permissions:
   contents: read
