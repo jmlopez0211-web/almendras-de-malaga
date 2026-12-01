@@ -209,3 +209,11 @@ No se modifican las migraciones 001 ni 002, AGENTS.md, server.js, rutas HTTP, ca
 La prueba de permisos distingue el rol de aplicación (almendras_order_writer) del propietario técnico (almendras_order_executor): el primero carece de DML directo, mientras que el segundo dispone únicamente de las capacidades internas imprescindibles para ejecutar las funciones y triggers aprobados. Ninguno accede a order_admin_corrections; el escritor no puede ejecutar correct_order_status.
 
 El resultado definitivo del pipeline, el SHA del commit de cierre y el estado de cada workflow se registrarán después de la ejecución efectiva de GitHub Actions.
+
+### Endurecimiento previo a CI de cierre
+
+- La migración 003 incorpora una barrera de ejecución: aborta si la base actual no se llama exactamente almendras_test.
+- Un replay con la misma huella también comprueba que la identidad de cliente presentada corresponde al customer_id del pedido existente; la clave y la huella no se usan como sustituto del ámbito de cliente.
+- listOrdersForCustomer exige accessContext.customerId validado por el servidor y rechaza un customerId solicitado distinto. Las tres consultas siguen dependiendo de que la capa HTTP futura proporcione un contexto autenticado; no se ha creado esa capa en esta subfase.
+- El escenario 05 incluye un intento directo de replay con huella idéntica y otro customer_id; debe producir IDEMPOTENCY_CONFLICT. El escenario 10 verifica el rechazo de un listado fuera del contexto autorizado.
+
