@@ -444,6 +444,9 @@ ALTER FUNCTION public.assert_order_subtotal_matches_items() OWNER TO almendras_o
 ALTER FUNCTION public.log_order_initial_status() SECURITY DEFINER;
 ALTER FUNCTION public.log_order_initial_status() SET search_path = pg_catalog, public;
 ALTER FUNCTION public.log_order_initial_status() OWNER TO almendras_order_executor;
+REVOKE ALL ON FUNCTION public.lock_order_item_parent_orders() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.assert_order_subtotal_matches_items() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.log_order_initial_status() FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM almendras_order_executor;
 
 REVOKE ALL ON FUNCTION public.create_order_atomic(TEXT, TEXT, JSONB, JSONB, JSONB) FROM PUBLIC;
