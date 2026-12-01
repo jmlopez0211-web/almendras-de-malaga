@@ -59,6 +59,7 @@ jobs:
         shell: bash
         run: |
           APP_ROLE_PASSWORD="$(openssl rand -hex 32)"
+          export APP_ROLE_PASSWORD
           echo "::add-mask::$APP_ROLE_PASSWORD"
           echo "APP_ROLE_PASSWORD=$APP_ROLE_PASSWORD" >> "$GITHUB_ENV"
           echo "APP_DATABASE_URL=postgresql://almendras_app_test:$APP_ROLE_PASSWORD@localhost:5432/almendras_test" >> "$GITHUB_ENV"
