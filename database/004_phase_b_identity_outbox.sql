@@ -131,7 +131,7 @@ BEGIN
   VALUES(p_customer_id,'whatsapp','whatsapp_cloud',p_phone_number_id,substr(p_phone_e164,2))
   ON CONFLICT (channel,provider_account_id,external_conversation_id)
     WHERE external_conversation_id IS NOT NULL
-  DO UPDATE SET customer_id=COALESCE(public.conversations.customer_id,EXCLUDED.customer_id),
+  DO UPDATE SET customer_id=COALESCE(conversations.customer_id,EXCLUDED.customer_id),
                 updated_at=now()
   RETURNING id,customer_id INTO v_conversation_id,v_existing_customer;
   IF v_existing_customer IS DISTINCT FROM p_customer_id THEN
