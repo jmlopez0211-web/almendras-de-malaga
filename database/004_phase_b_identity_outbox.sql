@@ -459,11 +459,11 @@ BEGIN
 
   RETURN QUERY
   WITH picked AS (
-    SELECT id FROM public.notification_outbox
-    WHERE status IN ('queued','retry')
-      AND available_at<=now() AND attempts<max_attempts
-    ORDER BY created_at,id
-    FOR UPDATE SKIP LOCKED LIMIT LEAST(GREATEST(p_limit,1),100)
+    SELECT o.id FROM public.notification_outbox o
+    WHERE o.status IN ('queued','retry')
+      AND o.available_at<=now() AND o.attempts<o.max_attempts
+    ORDER BY o.created_at,o.id
+    FOR UPDATE OF o SKIP LOCKED LIMIT LEAST(GREATEST(p_limit,1),100)
   ),
   claimed AS (
     UPDATE public.notification_outbox o
