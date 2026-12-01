@@ -13,6 +13,7 @@ on:
       - "db/orderRepository.js"
       - "scripts/import-catalog.js"
       - "database/003_orders_idempotency_write_boundary.sql"
+      - "database/004_phase_b_identity_outbox.sql"
       - "tests/product-repository.test.js"
       - "tests/order-repository.test.js"
       - "tests/server-web-catalog.test.js"
@@ -20,6 +21,12 @@ on:
       - "tests/server-whatsapp-isolation.test.js"
       - "server.js"
       - "services/assistantCatalogProvider.js"
+      - "services/customerIdentityService.js"
+      - "services/orderService.js"
+      - "services/outboxService.js"
+      - "services/whatsappWebhookService.js"
+      - "services/whatsappQueueProcessor.js"
+      - "tests/phase-b-integration.test.js"
       - "tests/postgres/001_initial_v1.1.test.sql"
       - "tests/postgres/002_application_readonly.sql"
       - "tests/postgres/003_assistant_catalog_readonly.sql"
@@ -73,6 +80,8 @@ jobs:
         run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/002_catalog_source_order.sql
       - name: Aplicar frontera de escritura e idempotencia de pedidos 003
         run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/003_orders_idempotency_write_boundary.sql
+      - name: Aplicar migración aditiva de identidad y outbox 004
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/004_phase_b_identity_outbox.sql
       - name: Verificar contrato transaccional del esquema de pedidos P01-P22
         run: |
           set -o pipefail
@@ -117,6 +126,10 @@ jobs:
         run: |
           set -o pipefail
           node --test tests/order-repository.test.js 2>&1 | tee /tmp/order-repository-tests.txt
+      - name: Probar identidad, pedidos web/WhatsApp, deduplicación y outbox
+        run: |
+          set -o pipefail
+          npm run test:phase-b 2>&1 | tee /tmp/phase-b-integration-tests.txt
       - name: Publicar evidencias de catálogo y auditoría de pedidos
         if: always()
         uses: actions/upload-artifact@v4
@@ -128,4 +141,5 @@ jobs:
             /tmp/orders-readonly-audit.txt
             /tmp/order-writer-permissions.txt
             /tmp/order-repository-tests.txt
+            /tmp/phase-b-integration-tests.txt
           if-no-files-found: warn
