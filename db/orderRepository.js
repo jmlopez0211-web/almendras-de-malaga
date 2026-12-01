@@ -171,7 +171,7 @@ function mapOrderRow(row) {
  * Crea un pedido completo dentro de una única transacción.
  * El cliente PostgreSQL lo adquiere/libera el llamador; esta función gestiona BEGIN/COMMIT/ROLLBACK.
  */
-export async function createOrder(client, input) {
+export async function createOrder(client, input, options = {}) {
   assertClient(client);
   const normalized = normalizeOrderInput(input);
   const serializedPayload = JSON.stringify(normalized.payload);
@@ -188,15 +188,24 @@ export async function createOrder(client, input) {
         JSON.stringify(normalized.order), JSON.stringify(normalized.items)]
     );
     const row = result.rows[0];
-    await client.query("COMMIT");
-    transactionOpen = false;
-    return {
+    const created = {
       orderId: row.order_id,
       customerId: row.customer_id,
       requestKey: row.request_key,
       requestPayloadSha256: String(row.request_payload_sha256).trim(),
       replayed: row.replayed
     };
+    // Only local database work belongs here: the callback runs before COMMIT so
+    // order + outbox intent are atomic. Network delivery must happen afterwards.
+    if (options.afterCreate !== undefined) {
+      if (typeof options.afterCreate !== "function") {
+        throw new TypeError("options.afterCreate debe ser una función");
+      }
+      await options.afterCreate(created, { client, payload: normalized.payload });
+    }
+    await client.query("COMMIT");
+    transactionOpen = false;
+    return created;
   } catch (error) {
     if (transactionOpen) {
       try {
