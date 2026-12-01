@@ -189,6 +189,16 @@ test("05 — request_key reutilizada con otra huella: conflicto sin modificar el
   ));
   assert.equal(stored.id, first.orderId);
   assert.equal(stored.items.length, 1);
+
+  // Incluso con una huella coincidente, la función no debe revelar el UUID
+  // a un cliente distinto que invoque directamente la frontera SQL.
+  await assert.rejects(
+    withWriter((client) => client.query(
+      "SELECT * FROM public.create_order_atomic($1,$2,$3::jsonb,$4::jsonb,$5::jsonb)",
+      [key, first.requestPayloadSha256, JSON.stringify({ id: randomUUID() }), "{}", "[{}]"]
+    )),
+    (error) => error.message === "IDEMPOTENCY_CONFLICT"
+  );
 });
 
 test("06 — fallo después de crear/resolver cliente: rollback elimina el alta del cliente", async () => {
@@ -308,9 +318,15 @@ test("10 — aislamiento por cliente y permisos mínimos del rol escritor", asyn
     assert.equal(await findOrderByRequestKey(
       client, inputA.requestKey, { customerId: orderB.customerId }
     ), null);
-    const customerBOrders = await listOrdersForCustomer(client, orderB.customerId, { limit: 20, offset: 0 });
+    const customerBOrders = await listOrdersForCustomer(
+      client, orderB.customerId, { limit: 20, offset: 0 }, { customerId: orderB.customerId }
+    );
     assert.ok(customerBOrders.some((order) => order.id === orderB.orderId));
     assert.ok(!customerBOrders.some((order) => order.id === orderA.orderId));
+    await assert.rejects(
+      listOrdersForCustomer(client, orderA.customerId, { limit: 20, offset: 0 }, { customerId: orderB.customerId }),
+      /no coincide con accessContext/
+    );
     const customerAOrder = await findOrderById(
       client, orderA.orderId, { customerId: orderA.customerId }
     );
