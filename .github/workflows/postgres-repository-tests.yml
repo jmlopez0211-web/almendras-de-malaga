@@ -1,4 +1,4 @@
-name: Entrega 1.2 — pruebas de repositorio y permisos mínimos
+name: Entrega 1.2 — pruebas de repositorio, pedidos y permisos mínimos
 
 on:
   push:
@@ -16,7 +16,11 @@ on:
       - "tests/server-whatsapp-isolation.test.js"
       - "server.js"
       - "services/assistantCatalogProvider.js"
+      - "tests/postgres/001_initial_v1.1.test.sql"
       - "tests/postgres/002_application_readonly.sql"
+      - "tests/postgres/003_assistant_catalog_readonly.sql"
+      - "tests/postgres/assistant-catalog-readonly-permissions.test.sql"
+      - "tests/postgres/orders-readonly-audit.sql"
       - "tests/postgres/product-repository-permissions.test.sql"
       - ".github/workflows/postgres-repository-tests.yml"
       - "package.json"
@@ -60,6 +64,10 @@ jobs:
         run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/001_initial_v1.1.sql
       - name: Aplicar migración de orden del catálogo
         run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/002_catalog_source_order.sql
+      - name: Verificar contrato transaccional del esquema de pedidos P01-P22
+        run: |
+          set -o pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/001_initial_v1.1.test.sql 2>&1 | tee /tmp/orders-schema-contract-tests.txt
       - name: Importar y comparar catálogo de prueba
         run: node scripts/import-catalog.js --apply --expect-database almendras_test --report /tmp/repository-catalog-comparison.json
       - name: Crear rol de aplicación de solo lectura
@@ -73,12 +81,23 @@ jobs:
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/002_application_readonly.sql
       - name: Verificar permisos mínimos y denegaciones
         run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/product-repository-permissions.test.sql
+      - name: Crear rol aislado de lectura del snapshot del asistente
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/003_assistant_catalog_readonly.sql
+      - name: Verificar permisos de lectura del snapshot
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/assistant-catalog-readonly-permissions.test.sql
+      - name: Auditar estructura y permisos del modelo de pedidos
+        run: |
+          set -o pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/orders-readonly-audit.sql 2>&1 | tee /tmp/orders-readonly-audit.txt
       - name: Probar productRepository con el rol restringido
         run: node --test tests/product-repository.test.js
-      - name: Publicar comparación del catálogo
+      - name: Publicar evidencias de catálogo y auditoría de pedidos
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: entrega-1.2-repository-test-report
-          path: /tmp/repository-catalog-comparison.json
+          name: entrega-1.2-repository-and-order-audit
+          path: |
+            /tmp/repository-catalog-comparison.json
+            /tmp/orders-schema-contract-tests.txt
+            /tmp/orders-readonly-audit.txt
           if-no-files-found: warn
