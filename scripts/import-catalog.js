@@ -69,10 +69,11 @@ async function main() {
     const dbResult = await client.query(
       "SELECT p.product_id, p.name, p.description, p.tag, p.category, " +
       "p.default_sale_mode, p.price_per_kg::text AS price_per_kg, " +
-      "p.image, p.image_verified, p.image_credit, p.image_source, p.image_license, r.source_snapshot " +
+      "p.image, p.image_verified, p.image_credit, p.image_source, p.image_license, " +
+      "r.source_position, r.source_snapshot " +
       "FROM products p JOIN product_revisions r " +
       "ON r.product_id = p.product_id AND r.catalog_version_id = p.catalog_version_id " +
-      "WHERE p.catalog_version_id = $1 ORDER BY p.product_id",
+      "WHERE p.catalog_version_id = $1 ORDER BY r.source_position, p.product_id",
       [imported.versionId]
     );
     const dbRows = new Map(dbResult.rows.map((row) => [row.product_id, row]));
@@ -94,7 +95,8 @@ async function main() {
         image_verified: [sourceRow.image_verified, actual.image_verified],
         image_credit: [sourceRow.image_credit, actual.image_credit],
         image_source: [sourceRow.image_source, actual.image_source],
-        image_license: [sourceRow.image_license, actual.image_license]
+        image_license: [sourceRow.image_license, actual.image_license],
+        source_position: [sourceRow.source_position, actual.source_position]
       };
       for (const [field, values] of Object.entries(checks)) {
         if (values[0] !== values[1]) differences.push({ productId: sourceRow.product_id, field, expected: values[0], actual: values[1] });
@@ -104,6 +106,20 @@ async function main() {
         differences.push({ productId: sourceRow.product_id, field: "source_snapshot", expected: "exact source JSON", actual: "different JSON" });
       }
     }
+    const expectedIds = rows.map((row) => row.product_id);
+    const sourceOrderPreserved =
+      dbResult.rows.length === rows.length &&
+      dbResult.rows.every((row, index) =>
+        row.source_position === index && row.product_id === expectedIds[index]
+      );
+    if (!sourceOrderPreserved) {
+      differences.push({
+        productId: null,
+        field: "source_order",
+        expected: "151 productos en las posiciones 0..150 del JSON",
+        actual: "orden o posiciones diferentes"
+      });
+    }
     const globalCount = await client.query("SELECT count(*)::int AS count FROM products");
     report.database = { name: dbName, postgresVersion: identity.rows[0].server_version_num };
     report.catalogVersionId = imported.versionId;
@@ -111,13 +127,14 @@ async function main() {
     report.databaseProductsForVersion = dbRows.size;
     report.totalProductsInTestDatabase = globalCount.rows[0].count;
     report.comparison = {
-      status: differences.length === 0 && dbRows.size === 151 && globalCount.rows[0].count === 151 ? "PASS" : "FAIL",
+      status: differences.length === 0 && dbRows.size === 151 && globalCount.rows[0].count === 151 && sourceOrderPreserved ? "PASS" : "FAIL",
       sourceProducts: rows.length,
       comparedProducts: dbRows.size,
       differences: differences.slice(0, 100),
       differenceCount: differences.length,
       exactPrices: differences.every((d) => d.field !== "price_per_kg"),
-      imageMetadataPreserved: differences.every((d) => !["image", "image_verified", "image_credit", "image_source", "image_license", "source_snapshot"].includes(d.field))
+      imageMetadataPreserved: differences.every((d) => !["image", "image_verified", "image_credit", "image_source", "image_license", "source_snapshot"].includes(d.field)),
+      sourceOrderPreserved
     };
     if (report.comparison.status !== "PASS") throw new Error("La comparación del catálogo no ha superado los criterios exactos");
     await client.query("COMMIT");

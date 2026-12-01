@@ -40,3 +40,15 @@ test("SHA-256 del mismo origen es determinista", () => {
   assert.equal(sha256("catalog"), sha256("catalog"));
   assert.match(sha256("catalog"), /^[a-f0-9]{64}$/);
 });
+
+
+test("buildCatalogRows conserva el orden original mediante posiciones contiguas", async () => {
+  const source = await readFile(new URL("../data/catalog.js", import.meta.url), "utf8");
+  const products = parseCatalogSource(source);
+  const rows = buildCatalogRows(products);
+  assert.deepEqual(rows.map((row) => row.product_id), Object.keys(products));
+  assert.deepEqual(rows.map((row) => row.source_position), rows.map((_, index) => index));
+  assert.throws(() => mapCatalogProduct("bad-position", {
+    name: "Producto", desc: "Descripción", category: "frutos", price: 1
+  }, -1), /Posición de catálogo inválida/);
+});

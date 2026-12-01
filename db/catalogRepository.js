@@ -34,11 +34,12 @@ export async function importCatalogSnapshot(client, { sourcePath, sourceRef, sou
     await client.query(
       `INSERT INTO product_revisions (
          product_id, catalog_version_id, source_snapshot, name_snapshot,
-         category_snapshot, price_per_kg_snapshot, active_snapshot
-       ) VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7)
-       ON CONFLICT (product_id, catalog_version_id) DO NOTHING`,
+         category_snapshot, price_per_kg_snapshot, active_snapshot, source_position
+       ) VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7,$8)
+       ON CONFLICT (product_id, catalog_version_id) DO UPDATE
+         SET source_position = EXCLUDED.source_position`,
       [row.product_id, versionId, JSON.stringify(row.source_snapshot), row.name,
-       row.category, row.price_per_kg, row.active]
+       row.category, row.price_per_kg, row.active, row.source_position]
     );
   }
   return { versionId, imported: rows.length };

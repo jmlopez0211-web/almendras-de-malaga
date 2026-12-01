@@ -14,7 +14,8 @@
     "seo:content": "node scripts/seo-check.js",
     "catalog:import": "node scripts/import-catalog.js",
     "catalog:check": "node scripts/import-catalog.js --dry-run",
-    "test:product-repository": "node --test tests/product-repository.test.js"
+    "test:product-repository": "node --test tests/product-repository.test.js",
+    "test:db-equivalence": "node --test tests/db-equivalence.test.js"
   },
   "engines": {
     "node": ">=20"

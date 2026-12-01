@@ -1,0 +1,80 @@
+name: Entrega 1.2b — equivalencia del catálogo para lectura aislada
+on:
+  push:
+    branches:
+      - feature/entrega-1.2-postgresql
+    paths:
+      - "data/catalog.js"
+      - "db/catalogContract.js"
+      - "db/catalogRepository.js"
+      - "db/productRepository.js"
+      - "db/pool.js"
+      - "database/001_initial_v1.1.sql"
+      - "database/002_catalog_source_order.sql"
+      - "scripts/import-catalog.js"
+      - "services/assistantCatalogProvider.js"
+      - "tests/catalog-contract.test.js"
+      - "tests/db-equivalence.test.js"
+      - "tests/postgres/003_assistant_catalog_readonly.sql"
+      - "tests/postgres/assistant-catalog-readonly-permissions.test.sql"
+      - ".github/workflows/postgres-assistant-catalog-equivalence.yml"
+      - "package.json"
+permissions:
+  contents: read
+jobs:
+  db-equivalence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: almendras_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d almendras_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/almendras_test
+      CATALOG_SOURCE: json
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Instalar dependencia PostgreSQL
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund
+      - name: Validar contrato del catálogo
+        run: node --test tests/catalog-contract.test.js
+      - name: Aplicar esquema 1.1
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/001_initial_v1.1.sql
+      - name: Aplicar migración de posición y vista aislada
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/002_catalog_source_order.sql
+      - name: Importar catálogo y verificar idempotencia
+        run: |
+          node scripts/import-catalog.js --apply --expect-database almendras_test
+          node scripts/import-catalog.js --apply --expect-database almendras_test
+      - name: Crear rol almendras_app_ro
+        shell: bash
+        run: |
+          APP_ROLE_PASSWORD="$(openssl rand -hex 32)"
+          export APP_ROLE_PASSWORD
+          echo "::add-mask::$APP_ROLE_PASSWORD"
+          echo "APP_ROLE_PASSWORD=$APP_ROLE_PASSWORD" >> "$GITHUB_ENV"
+          echo "APP_DATABASE_URL=postgresql://almendras_app_ro:$APP_ROLE_PASSWORD@localhost:5432/almendras_test" >> "$GITHUB_ENV"
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/003_assistant_catalog_readonly.sql
+      - name: Verificar permisos de lectura aislada
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/assistant-catalog-readonly-permissions.test.sql
+      - name: Preparar fixture inactivo solo en la base efímera
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -c "UPDATE public.products SET active = FALSE WHERE product_id = (SELECT product_id FROM public.assistant_catalog_snapshot ORDER BY source_position LIMIT 1)"
+      - name: Comparar JSON y PostgreSQL sin cambiar el modo predeterminado
+        env:
+          CATALOG_SOURCE: json
+          EXPECT_INACTIVE_FIXTURE: "1"
+        run: npm run test:db-equivalence

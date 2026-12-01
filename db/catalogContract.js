@@ -24,10 +24,13 @@ export function sha256(content) {
   return createHash("sha256").update(content, "utf8").digest("hex");
 }
 
-export function mapCatalogProduct(productId, sourceProduct) {
+export function mapCatalogProduct(productId, sourceProduct, sourcePosition = null) {
   if (!productId || typeof productId !== "string") throw new Error("product_id vacío o inválido");
   if (!sourceProduct || typeof sourceProduct !== "object" || Array.isArray(sourceProduct)) {
     throw new Error("Producto inválido: " + productId);
+  }
+  if (sourcePosition !== null && (!Number.isInteger(sourcePosition) || sourcePosition < 0)) {
+    throw new Error("Posición de catálogo inválida: " + productId);
   }
   for (const field of REQUIRED_FIELDS) {
     if (!(field in sourceProduct) || sourceProduct[field] === null || sourceProduct[field] === "") {
@@ -46,6 +49,7 @@ export function mapCatalogProduct(productId, sourceProduct) {
   const optionalText = (value) => value === undefined || value === null || value === "" ? null : String(value);
   return {
     product_id: productId,
+    source_position: sourcePosition,
     name: String(sourceProduct.name),
     description: String(sourceProduct.desc),
     tag: optionalText(sourceProduct.tag),
@@ -64,7 +68,7 @@ export function mapCatalogProduct(productId, sourceProduct) {
 }
 
 export function buildCatalogRows(products) {
-  return Object.entries(products).map(([id, product]) => mapCatalogProduct(id, product));
+  return Object.entries(products).map(([id, product], sourcePosition) => mapCatalogProduct(id, product, sourcePosition));
 }
 
 export function stableJson(value) {

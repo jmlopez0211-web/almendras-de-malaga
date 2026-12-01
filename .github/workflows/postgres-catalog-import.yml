@@ -39,6 +39,8 @@ jobs:
         run: node --test tests/catalog-contract.test.js
       - name: Aplicar esquema 1.1 en PostgreSQL efímero
         run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/001_initial_v1.1.sql
+      - name: Aplicar migración de orden del catálogo
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/002_catalog_source_order.sql
       - name: Importar 151 productos y comparar exactamente
         run: node scripts/import-catalog.js --apply --expect-database almendras_test --report /tmp/catalog-import-comparison.json
       - name: Verificar idempotencia en segunda ejecución
