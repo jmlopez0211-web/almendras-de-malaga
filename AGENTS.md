@@ -63,8 +63,10 @@
 ## Excepción de arquitectura — Entrega 1.2 (solo rama feature/entrega-1.2-postgresql)
 - Esta excepción habilita exclusivamente el trabajo aislado de la Entrega 1.2 en la rama `feature/entrega-1.2-postgresql`; no modifica la arquitectura publicada ni autoriza despliegues.
 - Se permite preparar módulos de acceso a PostgreSQL (`db/pool.js`, repositorios y contratos), importadores y pruebas automatizadas conectadas únicamente a PostgreSQL efímero/de pruebas.
+- La integración de `server.js` autorizada en la subfase 1.2c queda limitada exclusivamente a `POST /api/chat` y a la carga aislada del catálogo web. Esa autorización no habilita otras rutas HTTP ni cambia el modo JSON predeterminado.
+- La subfase 1.2d comprende la auditoría de solo lectura del modelo de pedidos, la verificación de esquema/permisos y la documentación del contrato. No autoriza todavía crear `db/orderRepository.js`, rutas HTTP de pedidos, conectar el carrito ni activar escrituras de pedidos desde la aplicación.
 - `data/catalog.js`, `data/commercial.json`, imágenes, precios, identificadores y referencias siguen siendo fuentes maestras de solo lectura durante esta entrega. El importador copia; no corrige ni completa datos.
-- La integración de `server.js`, rutas HTTP, carrito, pedidos, webhooks y servicios externos queda fuera de este bloque. No conectar Render, iZap, WhatsApp ni producción.
+- El carrito, las rutas HTTP de pedidos, los webhooks y las integraciones con servicios externos quedan fuera de esta excepción. No conectar Render, iZap, WhatsApp ni producción.
 - Prohibido leer, escribir, crear, modificar o mostrar archivos `.env`; la conexión de pruebas se proporciona por variables de entorno efímeras del runner.
 - El importador exige una confirmación explícita de base de datos de pruebas y rechaza cualquier base cuyo nombre no coincida con el nombre esperado.
 - No se permite añadir variantes ficticias. Los formatos calculados por kilogramo permanecen como cálculos de aplicación, no como filas de `product_variants`.
