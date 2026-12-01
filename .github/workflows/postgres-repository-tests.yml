@@ -1,6 +1,7 @@
 name: Entrega 1.2 — pruebas de repositorio, pedidos y permisos mínimos
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - feature/entrega-1.2-postgresql
