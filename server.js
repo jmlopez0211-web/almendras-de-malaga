@@ -2,6 +2,8 @@ import http from "node:http";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { getPool } from "./db/pool.js";
+import { loadAssistantCatalog, resolveCatalogSource } from "./services/assistantCatalogProvider.js";
 
 const PORT=Number(process.env.PORT||3000);
 const OPENAI_API_KEY=process.env.OPENAI_API_KEY;
@@ -56,9 +58,9 @@ function getClientKey(req){
  return (forwarded.length?forwarded[forwarded.length-1]:String(req.socket.remoteAddress||"unknown")).slice(0,64);
 }
 function normalise(s){return String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim()}
-function productContext(query){
+function productContext(query,products=PRODUCTS){
  const words=normalise(query).split(/\s+/).filter(w=>w.length>2&&!["precio","precios","quiero","busco","necesito","cuanto","cuesta","formato","gramos","kilos","producto","productos"].includes(w));
- const scored=Object.entries(PRODUCTS).map(([id,p])=>{
+ const scored=Object.entries(products).map(([id,p])=>{
   const hay=normalise([id,p.name,p.desc,p.tag,p.category].join(" "));
   const score=words.reduce((n,w)=>n+(hay.includes(w)?2:0),0);
   return {id,p,score};
@@ -79,16 +81,16 @@ const AI_TOOLS=[
  {type:"function",name:"calculate_shipping",description:"Calcula envío por peso usando las tarifas configuradas, marcadas provisionales.",parameters:{type:"object",properties:{weight_grams:{type:"integer",minimum:0}},required:["weight_grams"],additionalProperties:false}},
  {type:"function",name:"add_to_cart",description:"Solicita añadir una referencia real al carrito del navegador. No confirma compra.",parameters:{type:"object",properties:{product_id:{type:"string"},grams:{type:"integer",enum:[100,250,500,1000,5000,10000,20000]},quantity:{type:"integer",minimum:1,maximum:50}},required:["product_id","grams","quantity"],additionalProperties:false}}
 ];
-function runStoreTool(name,args){
+function runStoreTool(name,args,products=PRODUCTS){
  if(!args||typeof args!=="object"||Array.isArray(args))return {error:"Argumentos inválidos"};
  if(name==="search_products"){
   if(typeof args.query!=="string"||!args.query.trim()||args.query.length>160)return {error:"Consulta de búsqueda inválida"};
   const q=normalise(args.query);const aliases={almendras:"almendra",pistachos:"pistacho",cacahuetes:"cacahuete",anacardos:"anacardo",nueces:"nuez",avellanas:"avellana"};
   const words=q.split(/\s+/).map(w=>aliases[w]||w).filter(w=>w.length>2&&!["quiero","busco","necesito","precio","precios"].includes(w));
-  return Object.entries(PRODUCTS).map(([id,p])=>({id,name:p.name,category:p.category,description:p.desc,pricePerKg:Number(p.price),score:words.reduce((s,w)=>s+(normalise([id,p.name,p.desc,p.tag,p.category].join(" ")).includes(w)?1:0),0)})).filter(p=>p.score>0).sort((a,b)=>b.score-a.score).slice(0,12);
+  return Object.entries(products).map(([id,p])=>({id,name:p.name,category:p.category,description:p.desc,pricePerKg:Number(p.price),score:words.reduce((s,w)=>s+(normalise([id,p.name,p.desc,p.tag,p.category].join(" ")).includes(w)?1:0),0)})).filter(p=>p.score>0).sort((a,b)=>b.score-a.score).slice(0,12);
  }
  if(name==="price_pack"){
-  const p=PRODUCTS[args.product_id];if(!p)return {error:"Producto no encontrado"};
+  const p=products[args.product_id];if(!p)return {error:"Producto no encontrado"};
   const grams=Number(args.grams),quantity=Number(args.quantity),price=Number(p.price);
   if(!ALLOWED_PACK_FORMATS.includes(grams)||!Number.isInteger(quantity)||quantity<1||quantity>50||!Number.isFinite(price)||price<=0)return {error:"Formato, cantidad o precio inválido"};
   return {productId:args.product_id,name:p.name,grams,quantity,unitPrice:Number((price*grams/1000).toFixed(2)),subtotal:Number((price*grams/1000*quantity).toFixed(2)),weightGrams:grams*quantity,pricePerKg:price,availability:"No conectada; confirmar con el comercio"};
@@ -107,9 +109,9 @@ function runStoreTool(name,args){
  }
  return {error:"Herramienta desconocida"};
 }
-async function aiReply(history,message,channel="web"){
+async function aiReply(history,message,channel="web",products=PRODUCTS,fetchImpl=fetch){
  if(!OPENAI_API_KEY)throw new Error("IA no configurada");
- const context=productContext(message);
+ const context=productContext(message,products);
  let input=[...history.slice(-MAX_HISTORY),{role:"user",content:"Consulta del cliente: "+message+"\n\nCatálogo y reglas comerciales (JSON): "+context}];
  const availableTools=channel==="whatsapp"?AI_TOOLS.filter(tool=>tool.name!=="add_to_cart"):AI_TOOLS;
  const explicitCartIntent=channel==="web"&&/\b(anade|anadir|anadas|anademe|agrega|agregar|agregame|mete|meteme|pon|ponme|ponga|comprar|compra|pedido|dame|lleva|echame|sumame)\b/.test(normalise(message));
@@ -117,14 +119,14 @@ async function aiReply(history,message,channel="web"){
  const deadline=Date.now()+22000;
  for(let turn=0;turn<5;turn++){
   if(Date.now()>=deadline)throw new Error("Tiempo máximo de respuesta del asistente agotado");
-  const r=await fetch("https://api.openai.com/v1/responses",{method:"POST",headers:{"Authorization":"Bearer "+OPENAI_API_KEY,"Content-Type":"application/json"},signal:AbortSignal.timeout(Math.max(1000,deadline-Date.now())),body:JSON.stringify({model:OPENAI_MODEL,instructions:SYSTEM+"\n\nPuedes usar herramientas para buscar productos, calcular formatos y calcular envío. Para pedidos, busca primero el producto exacto, calcula cada formato y el peso total, y consulta el envío. "+(channel==="whatsapp"?"En WhatsApp no existe un carrito web: no afirmes haber añadido productos a un carrito ni que el pedido está registrado; ofrece un resumen para que el cliente confirme con el comercio.":"Puedes solicitar acciones de carrito para la web, pero nunca confirmes una compra. No afirmes que el carrito está actualizado hasta que el cliente reciba la confirmación de la web.")+" No inventes IDs: utiliza IDs devueltos por search_products. Si hay ambigüedad, pregunta.",input,tools:availableTools,max_output_tokens:700})});
+  const r=await fetchImpl("https://api.openai.com/v1/responses",{method:"POST",headers:{"Authorization":"Bearer "+OPENAI_API_KEY,"Content-Type":"application/json"},signal:AbortSignal.timeout(Math.max(1000,deadline-Date.now())),body:JSON.stringify({model:OPENAI_MODEL,instructions:SYSTEM+"\n\nPuedes usar herramientas para buscar productos, calcular formatos y calcular envío. Para pedidos, busca primero el producto exacto, calcula cada formato y el peso total, y consulta el envío. "+(channel==="whatsapp"?"En WhatsApp no existe un carrito web: no afirmes haber añadido productos a un carrito ni que el pedido está registrado; ofrece un resumen para que el cliente confirme con el comercio.":"Puedes solicitar acciones de carrito para la web, pero nunca confirmes una compra. No afirmes que el carrito está actualizado hasta que el cliente reciba la confirmación de la web.")+" No inventes IDs: utiliza IDs devueltos por search_products. Si hay ambigüedad, pregunta.",input,tools:availableTools,max_output_tokens:700})});
   const data=await r.json();if(!r.ok)throw new Error(data.error?.message||"Error en OpenAI API");
   const calls=(data.output||[]).filter(o=>o.type==="function_call");
   if(!calls.length){const text=(data.output||[]).flatMap(o=>o.content||[]).filter(c=>c.type==="output_text").map(c=>c.text).join("\n").trim();if(!text)throw new Error("Respuesta vacía de la IA");const safeReply=channel==="whatsapp"&&/(añadid[oa]s? al carrito|carrito actualizado|pedido registrado|pedido confirmado|compra confirmada)/i.test(text)?text+"\n\nNota: este chat no modifica el carrito de la web ni registra una compra. El pedido debe confirmarse con la tienda.":text;return {reply:safeReply,actions}}
   input=[...input,...data.output];
   for(const call of calls){
    let args;try{args=JSON.parse(call.arguments||"{}")}catch{args={}}
-   let result=runStoreTool(call.name,args);
+   let result=runStoreTool(call.name,args,products);
    if(call.name==="add_to_cart"&&!explicitCartIntent)result={error:"Para modificar el carrito, el cliente debe solicitarlo expresamente",action:null};
    if(call.name==="add_to_cart"&&result.action){
     const already=actions.filter(action=>action.productId===result.action.productId&&action.grams===result.action.grams).reduce((sum,action)=>sum+action.quantity,0);
@@ -136,7 +138,7 @@ async function aiReply(history,message,channel="web"){
  }
  throw new Error("La IA ha excedido el límite de herramientas");
 }
-async function handleChat(req,res){
+async function handleChat(req,res,deps={}){
  const origin=req.headers.origin||"";
  if(origin&&origin!==SITE_ORIGIN&&origin!=="http://localhost:8080"&&origin!=="http://127.0.0.1:8080")return send(res,403,{error:"Origen no permitido"});
  res.setHeader("Access-Control-Allow-Origin",origin||SITE_ORIGIN);res.setHeader("Vary","Origin");
@@ -150,12 +152,21 @@ async function handleChat(req,res){
  if(!message||message.length>2000||! /^[\w-]{16,100}$/.test(sessionId)||Object.keys(body).some(key=>!["message","session_id"].includes(key)))return send(res,400,{error:"Cuerpo inválido: message, session_id y ningún otro campo son admitidos"});
  let history=sessions.get("web:"+sessionId)||[];
  try{
-  const result=await aiReply(history,message);const answer=result.reply;
+  const source=resolveCatalogSource();
+  let catalog;
+  try{
+   if(source==="postgres"){
+    const client=await (deps.poolFactory||getPool)().connect();
+    try{catalog=await (deps.catalogLoader||loadAssistantCatalog)({source,client});}finally{client.release();}
+   }else catalog=await (deps.catalogLoader||loadAssistantCatalog)({source});
+  }catch(catalogError){catalogError.code="CATALOG_UNAVAILABLE";throw catalogError;}
+  const result=await aiReply(history,message,"web",catalog,deps.fetchImpl||fetch);const answer=result.reply;
   history=[...history,{role:"user",content:message},{role:"assistant",content:answer}].slice(-MAX_HISTORY);
   saveSession("web:"+sessionId,history);
   return send(res,200,{reply:answer,mode:"ai",actions:result.actions||[]});
  }catch(error){
   console.error("Chat error:",error.message);
+  if(error.code==="CATALOG_UNAVAILABLE")return send(res,503,{error:"El catálogo configurado no está disponible. No se ha utilizado un catálogo alternativo. Inténtalo más tarde.",code:"CATALOG_UNAVAILABLE",mode:"unavailable"});
   return send(res,503,{error:"El asistente inteligente no está disponible ahora. Puedes consultar el catálogo o contactar por WhatsApp.",mode:"fallback"});
  }
 }
@@ -191,10 +202,10 @@ async function processWhatsApp(payload){
   }
  }
 }
-async function handleRequest(req,res){
+async function handleRequest(req,res,deps={}){
  const url=new URL(req.url,"http://localhost");
  if(req.method==="GET"&&url.pathname==="/health")return send(res,200,{ok:true,service:"almendras-assistant",aiConfigured:Boolean(OPENAI_API_KEY),whatsappConfigured:Boolean(WA_TOKEN&&WA_PHONE_ID&&WA_VERIFY&&WA_APP_SECRET&&WA_API_VERSION)});
- if(url.pathname==="/api/chat"&&(req.method==="POST"||req.method==="OPTIONS"))return handleChat(req,res);
+ if(url.pathname==="/api/chat"&&(req.method==="POST"||req.method==="OPTIONS"))return handleChat(req,res,deps);
  if(url.pathname==="/webhook/whatsapp"&&req.method==="GET"){
   const mode=url.searchParams.get("hub.mode"),token=url.searchParams.get("hub.verify_token"),challenge=url.searchParams.get("hub.challenge");
   if(mode==="subscribe"&&WA_VERIFY&&token===WA_VERIFY)return send(res,200,challenge||"");
@@ -211,15 +222,22 @@ async function handleRequest(req,res){
  }
  return send(res,404,{error:"Not found"});
 }
-const server=http.createServer((req,res)=>{
- handleRequest(req,res).catch(error=>{
+export function createServer(deps={}){
+ return http.createServer((req,res)=>{
+ handleRequest(req,res,deps).catch(error=>{
   console.error("Request error:",error.message);
   if(!res.headersSent)send(res,error.statusCode||500,{error:error.statusCode===413?"Solicitud demasiado grande":"Error interno del servidor"});
   else if(!res.writableEnded)res.end();
  });
 });
-server.requestTimeout=15000;
-server.headersTimeout=10000;
-server.keepAliveTimeout=5000;
-server.maxRequestsPerSocket=100;
-server.listen(PORT,"0.0.0.0",()=>console.log("Almendras Assistant listening on "+PORT));
+}
+
+const isMainModule=process.argv[1]&&path.resolve(process.argv[1])===path.resolve(new URL(import.meta.url).pathname);
+if(isMainModule){
+ const server=createServer();
+ server.requestTimeout=15000;
+ server.headersTimeout=10000;
+ server.keepAliveTimeout=5000;
+ server.maxRequestsPerSocket=100;
+ server.listen(PORT,"0.0.0.0",()=>console.log("Almendras Assistant listening on "+PORT));
+}
