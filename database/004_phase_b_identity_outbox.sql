@@ -17,7 +17,7 @@ $safety$;
 
 CREATE TABLE IF NOT EXISTS public.web_auth_challenges (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  phone_e164 TEXT NOT NULL CHECK (phone_e164 ~ '^\\+[1-9][0-9]{7,14}$'),
+  phone_e164 TEXT NOT NULL CHECK (phone_e164 ~ '^\+[1-9][0-9]{7,14}$'),
   code_sha256 CHAR(64) NOT NULL CHECK (code_sha256 ~ '^[0-9a-f]{64}$'),
   attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   max_attempts INTEGER NOT NULL DEFAULT 5 CHECK (max_attempts BETWEEN 1 AND 10),
@@ -33,7 +33,7 @@ CREATE INDEX IF NOT EXISTS ix_web_auth_challenges_active
 CREATE TABLE IF NOT EXISTS public.web_sessions (
   token_sha256 CHAR(64) PRIMARY KEY CHECK (token_sha256 ~ '^[0-9a-f]{64}$'),
   customer_id UUID NOT NULL REFERENCES public.customers(id) ON DELETE CASCADE,
-  phone_e164 TEXT NOT NULL CHECK (phone_e164 ~ '^\\+[1-9][0-9]{7,14}$'),
+  phone_e164 TEXT NOT NULL CHECK (phone_e164 ~ '^\+[1-9][0-9]{7,14}$'),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   expires_at TIMESTAMPTZ NOT NULL,
   revoked_at TIMESTAMPTZ,
@@ -100,7 +100,7 @@ SET search_path=pg_catalog,public
 AS $function$
 DECLARE v_customer_id UUID;
 BEGIN
-  IF p_phone_e164 IS NULL OR p_phone_e164 !~ '^\\+[1-9][0-9]{7,14}$' THEN
+  IF p_phone_e164 IS NULL OR p_phone_e164 !~ '^\+[1-9][0-9]{7,14}$' THEN
     RAISE EXCEPTION 'Teléfono remitente no válido';
   END IF;
   INSERT INTO public.customers(phone_e164)
@@ -123,7 +123,7 @@ SET search_path=pg_catalog,public
 AS $function$
 DECLARE v_conversation_id UUID; v_existing_customer UUID;
 BEGIN
-  IF p_customer_id IS NULL OR p_phone_e164 IS NULL OR p_phone_e164 !~ '^\\+[1-9][0-9]{7,14}$'
+  IF p_customer_id IS NULL OR p_phone_e164 IS NULL OR p_phone_e164 !~ '^\+[1-9][0-9]{7,14}$'
      OR p_phone_number_id IS NULL OR length(p_phone_number_id) NOT BETWEEN 1 AND 128 THEN
     RAISE EXCEPTION 'Contexto de conversación WhatsApp no válido';
   END IF;
@@ -161,7 +161,7 @@ DECLARE
   v_message_id UUID;
   v_inserted BOOLEAN := FALSE;
 BEGIN
-  IF p_phone_e164 IS NULL OR p_phone_e164 !~ '^\\+[1-9][0-9]{7,14}$'
+  IF p_phone_e164 IS NULL OR p_phone_e164 !~ '^\+[1-9][0-9]{7,14}$'
      OR p_phone_number_id IS NULL OR length(p_phone_number_id) NOT BETWEEN 1 AND 128
      OR p_provider_message_id IS NULL OR length(p_provider_message_id) NOT BETWEEN 1 AND 255
      OR p_message_type NOT IN ('text','image','video','audio','document','sticker','location','contacts','interactive','unknown')
@@ -259,7 +259,7 @@ SET search_path=pg_catalog,public
 AS $function$
 DECLARE v_challenge_id UUID; v_conversation_id UUID; v_message_id UUID;
 BEGIN
-  IF p_phone_e164 IS NULL OR p_phone_e164 !~ '^\\+[1-9][0-9]{7,14}$'
+  IF p_phone_e164 IS NULL OR p_phone_e164 !~ '^\+[1-9][0-9]{7,14}$'
      OR p_phone_number_id IS NULL OR length(p_phone_number_id) NOT BETWEEN 1 AND 128
      OR p_code_sha256 IS NULL OR p_code_sha256 !~ '^[0-9a-f]{64}$'
      OR p_message_body IS NULL OR length(p_message_body) NOT BETWEEN 1 AND 1000 THEN
