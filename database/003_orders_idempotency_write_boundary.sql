@@ -434,6 +434,16 @@ ALTER FUNCTION public.find_order_by_request_key(TEXT, UUID)
   OWNER TO almendras_order_executor;
 ALTER FUNCTION public.list_orders_for_customer(UUID, INTEGER, INTEGER)
   OWNER TO almendras_order_executor;
+GRANT CREATE ON SCHEMA public TO almendras_order_executor;
+ALTER FUNCTION public.lock_order_item_parent_orders() SECURITY DEFINER;
+ALTER FUNCTION public.lock_order_item_parent_orders() SET search_path = pg_catalog, public;
+ALTER FUNCTION public.lock_order_item_parent_orders() OWNER TO almendras_order_executor;
+ALTER FUNCTION public.assert_order_subtotal_matches_items() SECURITY DEFINER;
+ALTER FUNCTION public.assert_order_subtotal_matches_items() SET search_path = pg_catalog, public;
+ALTER FUNCTION public.assert_order_subtotal_matches_items() OWNER TO almendras_order_executor;
+ALTER FUNCTION public.log_order_initial_status() SECURITY DEFINER;
+ALTER FUNCTION public.log_order_initial_status() SET search_path = pg_catalog, public;
+ALTER FUNCTION public.log_order_initial_status() OWNER TO almendras_order_executor;
 REVOKE CREATE ON SCHEMA public FROM almendras_order_executor;
 
 REVOKE ALL ON FUNCTION public.create_order_atomic(TEXT, TEXT, JSONB, JSONB, JSONB) FROM PUBLIC;
