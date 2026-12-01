@@ -1,6 +1,6 @@
 # Subfase 1.2d — auditoría del modelo de pedidos y contrato técnico
 
-Estado: auditoría de esquema y permisos en PostgreSQL efímero; contrato propuesto para revisión. No implementa repositorios, endpoints ni flujos de pedidos.
+Estado: contrato aprobado e implementación interna de pedidos en feature/entrega-1.2-postgresql. La migración 003 y las pruebas se ejecutan exclusivamente en PostgreSQL 16 efímero almendras_test. No se crean endpoints HTTP ni se conecta la aplicación web.
 
 ## Alcance y fuentes
 
@@ -72,16 +72,16 @@ La validación de CI utiliza PostgreSQL 16 efímero con nombre exacto `almendras
 7. **No hay autorización de cliente ni RLS en este modelo.** Las consultas deben estar filtradas por un `customer_id` obtenido de un contexto autenticado y confiable del servidor, nunca confiar en un identificador de cliente enviado sin verificar por el navegador. El esquema por sí solo no aísla clientes.
 8. **No se define dirección, impuestos, método de envío, stock ni pago online.** No deben añadirse importes, disponibilidad o datos comerciales por inferencia. El envío solo puede representarse con los estados e importes que el comercio haya proporcionado.
 
-## Contrato técnico propuesto (todavía no implementado)
+## Contrato técnico implementado (sin endpoints HTTP)
 
 ### Operaciones internas del repositorio
 
 - `createOrder(client, input)`: crea cabecera y líneas en una única transacción; devuelve el pedido persistido y su identificador UUID.
 - `findOrderById(client, orderId, accessContext)`: consulta una cabecera y sus líneas; exige contexto de acceso validado.
-- `findOrderByRequestKey(client, requestKey)`: recupera la solicitud idempotente existente; no equivale por sí sola a autorización para mostrar datos personales.
+- `findOrderByRequestKey(client, requestKey, accessContext)`: recupera la solicitud idempotente únicamente dentro del ámbito del cliente autorizado; no equivale por sí sola a autenticación.
 - `listOrdersForCustomer(client, customerId, pagination)`: lista solo pedidos del cliente ya autenticado; paginación con límite máximo y orden estable por `created_at DESC, id DESC`.
 
-Son contratos de diseño, no funciones creadas ni endpoints HTTP aprobados.
+Las cuatro operaciones están implementadas en db/orderRepository.js y se apoyan en funciones SQL SECURITY DEFINER; no se exponen por HTTP.
 
 ### Datos de entrada y snapshots
 
@@ -125,7 +125,7 @@ El rol de escritura futuro debe ser distinto de `almendras_app_test` y `almendra
 - Sin `UPDATE/DELETE/TRUNCATE` directo sobre pedidos o líneas para el rol ordinario. La corrección administrativa de estado, si se autoriza más adelante, usará `correct_order_status` solo desde una ruta autenticada de personal y un rol específico.
 - Sin acceso a `messages`, `webhook_events`, credenciales o servicios externos en esta subfase.
 
-El DDL actual no proporciona todavía esa frontera segura de creación; debe resolverse y probarse antes de crear `db/orderRepository.js`.
+La migración aditiva database/003_orders_idempotency_write_boundary.sql establece la frontera privilegiada y el contrato de permisos. El rol almendras_order_writer solo ejecuta las funciones autorizadas; no recibe DML directo. correct_order_status y order_admin_corrections permanecen fuera de sus privilegios.
 
 ## Diseño de pruebas transaccionales para la siguiente etapa
 
@@ -148,3 +148,64 @@ El DDL actual no proporciona todavía esa frontera segura de creación; debe res
 ## Límites de esta subfase
 
 No se ha creado `db/orderRepository.js`, no hay rutas HTTP de pedidos, ni conexión con carrito, WhatsApp o servicios externos. No se ha modificado `database/001_initial_v1.1.sql` ni `database/002_catalog_source_order.sql`. El defecto conocido de `processWhatsApp()/sendWhatsApp()` permanece aparcado y separado.
+
+## Implementación de la subfase 1.2d
+
+### Migración aditiva 003
+
+database/003_orders_idempotency_write_boundary.sql añade orders.request_payload_sha256 CHAR(64) con validación hexadecimal. La columna admite NULL para los pedidos históricos preexistentes; la función de creación exige una huella SHA-256 de 64 caracteres hexadecimales para todo pedido nuevo.
+
+La migración crea dos roles sin LOGIN y sin atributos administrativos:
+- almendras_order_executor: propietario sin LOGIN de las funciones privilegiadas, con permisos internos mínimos sobre las tablas necesarias para que se ejecuten los triggers actuales.
+- almendras_order_writer: rol de aplicación, sin DML directo sobre tablas de clientes, conversaciones, pedidos, líneas ni historiales. En CI se habilita LOGIN temporal con contraseña aleatoria efímera.
+
+Las funciones create_order_atomic, find_order_by_id, find_order_by_request_key y list_orders_for_customer son SECURITY DEFINER, usan search_path = pg_catalog, public, tienen EXECUTE revocado a PUBLIC y se conceden exclusivamente a almendras_order_writer.
+
+El ejecutor no recibe permisos sobre order_admin_corrections; el escritor tampoco. No se concede EXECUTE sobre correct_order_status. Los privilegios internos de almendras_order_executor incluyen UPDATE acotado a orders, necesario para los triggers originales que ejecutan SELECT ... FOR UPDATE, e INSERT en los historiales para que los triggers de inserción inicial sigan funcionando bajo el contexto del propietario de la función. El rol de aplicación no recibe esos privilegios.
+
+La huella se calcula en Node.js mediante SHA-256 de JSON canónico versionado (schemaVersion: 1). Las claves de objeto se ordenan recursivamente; los importes se normalizan como cadenas decimales y los números de entrada se limitan a enteros seguros. La huella incluye identidad del cliente, datos de pedido y líneas solicitadas, pero no precios enviados por navegador: el servidor SQL obtiene nombre, modo, moneda y precios desde el catálogo/revisión vigente. La misma clave con la misma huella devuelve el UUID persistido; una clave con otra huella produce IDEMPOTENCY_CONFLICT.
+
+create_order_atomic ejecuta la resolución del cliente, inserción de cabecera y líneas dentro de la transacción abierta por el repositorio. Usa un advisory lock transaccional por request_key para serializar reintentos concurrentes. Los triggers de historial y restricciones diferidas existentes continúan activos. Cualquier error se propaga al repositorio, que ejecuta ROLLBACK; el cliente PostgreSQL se libera por el llamador en finally.
+
+### Repositorio y límites de confianza
+
+db/orderRepository.js implementa:
+- createOrder(client, input).
+- findOrderById(client, orderId, accessContext).
+- findOrderByRequestKey(client, requestKey, accessContext).
+- listOrdersForCustomer(client, customerId, pagination).
+
+Las consultas son parametrizadas. El repositorio requiere UUID válidos, paginación limitada, importes decimales textuales y accessContext.customerId para la consulta por UUID/clave.
+
+**Límite de autenticación:** el esquema de esta entrega no incorpora identidad de usuario final, sesión ni RLS. Las funciones SQL aíslan por customer_id, pero no autentican por sí solas a la persona. El futuro servidor deberá obtener el customerId de una sesión o contexto autenticado y confiable; nunca debe aceptar como autorización un ID arbitrario enviado por el navegador. Esta subfase no crea endpoints HTTP ni establece ese mecanismo de autenticación.
+
+Los importes y snapshots se derivan de products, product_revisions y product_variants; no se confía en precios del cliente ni se recalculan pedidos históricos. No se crea ni modifica order_number. No se añade catalog_version_id a order_items en esta fase.
+
+### Pruebas automatizadas y ejecución
+
+El workflow .github/workflows/postgres-repository-tests.yml aplica, por orden, las migraciones 001, 002 y 003 en PostgreSQL 16 efímero con nombre exacto almendras_test, importa el catálogo de prueba, crea un login escritor con secreto aleatorio enmascarado y ejecuta:
+- tests/postgres/005_order_writer_permissions.test.sql.
+- node --test tests/order-repository.test.js.
+- Las pruebas previas de esquema P01–P22, lectura, catálogo y permisos.
+
+La suite tests/order-repository.test.js contiene diez escenarios:
+1. Creación normal, líneas múltiples e historiales iniciales.
+2. Cálculo decimal de precio por kilogramo y peso usando NUMERIC.
+3. Envío pendiente de cotización, con shipping_amount y total en NULL.
+4. Dos solicitudes concurrentes idénticas que devuelven un único UUID.
+5. Reutilización de clave con huella distinta, sin alterar el pedido original.
+6. Fallo después de crear/resolver el cliente, comprobando rollback del cliente.
+7. Fallo tras insertar cabecera, comprobando ausencia de pedido e historiales residuales.
+8. Fallo en la segunda línea, comprobando rollback de cabecera y primera línea.
+9. Violación de la restricción diferida al COMMIT, comprobando ausencia de cliente, cabecera, líneas e historiales.
+10. Aislamiento por cliente y denegación de acceso directo del escritor a tablas e invocación de correct_order_status.
+
+Las pruebas 06–09 verifican el estado persistido de las tablas con una conexión de auditoría independiente después del rollback. La prueba 04 usa conexiones separadas para provocar concurrencia real. La prueba 10 ejecuta las denegaciones con el login restringido.
+
+### Alcance excluido y evidencia
+
+No se modifican las migraciones 001 ni 002, AGENTS.md, server.js, rutas HTTP, carrito, WhatsApp, catálogo, fotografías, Render, iZap ni .env. No se aplica la migración 003 fuera de almendras_test.
+
+La prueba de permisos distingue el rol de aplicación (almendras_order_writer) del propietario técnico (almendras_order_executor): el primero carece de DML directo, mientras que el segundo dispone únicamente de las capacidades internas imprescindibles para ejecutar las funciones y triggers aprobados. Ninguno accede a order_admin_corrections; el escritor no puede ejecutar correct_order_status.
+
+El resultado definitivo del pipeline, el SHA del commit de cierre y el estado de cada workflow se registrarán después de la ejecución efectiva de GitHub Actions.
