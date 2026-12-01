@@ -45,10 +45,11 @@ CREATE INDEX IF NOT EXISTS ix_web_sessions_customer_expiry
 
 CREATE TABLE IF NOT EXISTS public.notification_outbox (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  aggregate_type TEXT NOT NULL CHECK (aggregate_type IN ('order', 'web_auth_challenge')),
+  aggregate_type TEXT NOT NULL CHECK (aggregate_type IN ('order', 'web_auth_challenge', 'whatsapp_reply')),
   aggregate_id UUID NOT NULL,
   order_id UUID REFERENCES public.orders(id) ON DELETE CASCADE,
   challenge_id UUID REFERENCES public.web_auth_challenges(id) ON DELETE CASCADE,
+  webhook_event_id UUID REFERENCES public.webhook_events(id) ON DELETE CASCADE,
   message_id UUID NOT NULL UNIQUE REFERENCES public.messages(id) ON DELETE CASCADE,
   recipient_e164 TEXT NOT NULL CHECK (recipient_e164 ~ '^[1-9][0-9]{7,14}$'),
   idempotency_key TEXT NOT NULL UNIQUE,
@@ -67,7 +68,9 @@ CREATE TABLE IF NOT EXISTS public.notification_outbox (
   CONSTRAINT notification_outbox_aggregate CHECK (
     (aggregate_type='order' AND order_id IS NOT NULL AND challenge_id IS NULL AND aggregate_id=order_id)
     OR
-    (aggregate_type='web_auth_challenge' AND challenge_id IS NOT NULL AND order_id IS NULL AND aggregate_id=challenge_id)
+    (aggregate_type='web_auth_challenge' AND challenge_id IS NOT NULL AND order_id IS NULL AND webhook_event_id IS NULL AND aggregate_id=challenge_id)
+    OR
+    (aggregate_type='whatsapp_reply' AND webhook_event_id IS NOT NULL AND order_id IS NULL AND challenge_id IS NULL AND aggregate_id=webhook_event_id)
   )
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_notification_outbox_provider_message
@@ -185,6 +188,12 @@ BEGIN
       jsonb_build_object('verified_sender',true),CASE WHEN p_message_type='text' THEN 'received' ELSE 'unsupported' END
     ) RETURNING id INTO v_message_id;
     v_inserted := TRUE;
+    UPDATE public.webhook_events
+    SET payload = p_payload || jsonb_build_object(
+      'event_id',v_event_id,'message_id',v_message_id,'conversation_id',v_conversation_id,
+      'customer_id',v_customer_id,'phone_e164',p_phone_e164,'phone_number_id',p_phone_number_id
+    )
+    WHERE id=v_event_id;
   ELSE
     SELECT we.id,m.id INTO v_event_id,v_message_id
     FROM public.webhook_events we
@@ -374,6 +383,48 @@ BEGIN
 END
 $function$;
 
+CREATE OR REPLACE FUNCTION public.enqueue_whatsapp_reply(
+  p_event_id UUID,p_conversation_id UUID,p_phone_number_id TEXT,p_recipient_e164 TEXT,p_message_body TEXT
+)
+RETURNS UUID
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path=pg_catalog,public
+AS $function$
+DECLARE v_message_id UUID; v_outbox_id UUID; v_key TEXT;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.webhook_events WHERE id=p_event_id AND provider='whatsapp_cloud') THEN
+    RAISE EXCEPTION 'Evento WhatsApp inexistente';
+  END IF;
+  IF p_recipient_e164 IS NULL OR p_recipient_e164 !~ '^[1-9][0-9]{7,14}$'
+     OR p_phone_number_id IS NULL OR length(p_phone_number_id) NOT BETWEEN 1 AND 128
+     OR p_message_body IS NULL OR length(p_message_body)=0 THEN
+    RAISE EXCEPTION 'Respuesta WhatsApp no válida';
+  END IF;
+  v_key := 'wa-reply:'||p_event_id::TEXT;
+  INSERT INTO public.messages(
+    conversation_id,provider,provider_account_id,idempotency_key,direction,
+    message_type,body,metadata,delivery_status
+  ) VALUES(
+    p_conversation_id,'whatsapp_cloud',p_phone_number_id,v_key,'outbound','text',
+    LEFT(p_message_body,4096),jsonb_build_object('webhook_event_id',p_event_id,'kind','assistant_reply'),'queued'
+  )
+  ON CONFLICT (provider,provider_account_id,idempotency_key) WHERE idempotency_key IS NOT NULL
+  DO NOTHING RETURNING id INTO v_message_id;
+  IF v_message_id IS NULL THEN
+    SELECT id INTO v_message_id FROM public.messages
+    WHERE provider='whatsapp_cloud' AND provider_account_id=p_phone_number_id AND idempotency_key=v_key;
+  END IF;
+  INSERT INTO public.notification_outbox(
+    aggregate_type,aggregate_id,webhook_event_id,message_id,recipient_e164,idempotency_key,payload
+  ) VALUES('whatsapp_reply',p_event_id,p_event_id,v_message_id,p_recipient_e164,v_key,
+           jsonb_build_object('kind','assistant_reply','webhook_event_id',p_event_id))
+  ON CONFLICT (idempotency_key) DO NOTHING
+  RETURNING id INTO v_outbox_id;
+  IF v_outbox_id IS NULL THEN SELECT id INTO v_outbox_id FROM public.notification_outbox WHERE idempotency_key=v_key; END IF;
+  RETURN v_outbox_id;
+END
+$function$;
+
 CREATE OR REPLACE FUNCTION public.claim_notification_outbox(p_worker TEXT,p_limit INTEGER DEFAULT 20)
 RETURNS TABLE(outbox_id UUID,message_id UUID,recipient_e164 TEXT,message_body TEXT,attempts INTEGER,aggregate_type TEXT,aggregate_id UUID)
 LANGUAGE sql SECURITY DEFINER
@@ -461,6 +512,7 @@ ALTER FUNCTION public.create_web_auth_challenge(TEXT,TEXT,TEXT,TEXT) OWNER TO al
 ALTER FUNCTION public.verify_web_auth_challenge(UUID,TEXT,TEXT,TEXT) OWNER TO almendras_order_executor;
 ALTER FUNCTION public.resolve_web_session(TEXT) OWNER TO almendras_order_executor;
 ALTER FUNCTION public.enqueue_order_notification(UUID,UUID,TEXT,TEXT,TEXT) OWNER TO almendras_order_executor;
+ALTER FUNCTION public.enqueue_whatsapp_reply(UUID,UUID,TEXT,TEXT,TEXT) OWNER TO almendras_order_executor;
 ALTER FUNCTION public.claim_notification_outbox(TEXT,INTEGER) OWNER TO almendras_order_executor;
 ALTER FUNCTION public.complete_notification_outbox(UUID,TEXT,TEXT) OWNER TO almendras_order_executor;
 ALTER FUNCTION public.fail_notification_outbox(UUID,TEXT,TEXT,BOOLEAN,BOOLEAN) OWNER TO almendras_order_executor;
@@ -475,6 +527,7 @@ REVOKE ALL ON FUNCTION public.create_web_auth_challenge(TEXT,TEXT,TEXT,TEXT) FRO
 REVOKE ALL ON FUNCTION public.verify_web_auth_challenge(UUID,TEXT,TEXT,TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.resolve_web_session(TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.enqueue_order_notification(UUID,UUID,TEXT,TEXT,TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.enqueue_whatsapp_reply(UUID,UUID,TEXT,TEXT,TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.claim_notification_outbox(TEXT,INTEGER) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.complete_notification_outbox(UUID,TEXT,TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.fail_notification_outbox(UUID,TEXT,TEXT,BOOLEAN,BOOLEAN) FROM PUBLIC;
@@ -488,6 +541,7 @@ GRANT EXECUTE ON FUNCTION public.create_web_auth_challenge(TEXT,TEXT,TEXT,TEXT) 
 GRANT EXECUTE ON FUNCTION public.verify_web_auth_challenge(UUID,TEXT,TEXT,TEXT) TO almendras_order_writer;
 GRANT EXECUTE ON FUNCTION public.resolve_web_session(TEXT) TO almendras_order_writer;
 GRANT EXECUTE ON FUNCTION public.enqueue_order_notification(UUID,UUID,TEXT,TEXT,TEXT) TO almendras_order_writer;
+GRANT EXECUTE ON FUNCTION public.enqueue_whatsapp_reply(UUID,UUID,TEXT,TEXT,TEXT) TO almendras_order_writer;
 GRANT EXECUTE ON FUNCTION public.claim_notification_outbox(TEXT,INTEGER) TO almendras_order_writer;
 GRANT EXECUTE ON FUNCTION public.complete_notification_outbox(UUID,TEXT,TEXT) TO almendras_order_writer;
 GRANT EXECUTE ON FUNCTION public.fail_notification_outbox(UUID,TEXT,TEXT,BOOLEAN,BOOLEAN) TO almendras_order_writer;
