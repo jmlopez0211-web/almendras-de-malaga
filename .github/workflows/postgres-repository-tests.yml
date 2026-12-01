@@ -1,0 +1,76 @@
+name: Entrega 1.2 — pruebas de repositorio y permisos mínimos
+
+on:
+  push:
+    branches:
+      - feature/entrega-1.2-postgresql
+    paths:
+      - "db/productRepository.js"
+      - "db/catalogContract.js"
+      - "db/catalogRepository.js"
+      - "db/pool.js"
+      - "scripts/import-catalog.js"
+      - "tests/product-repository.test.js"
+      - "tests/postgres/002_application_readonly.sql"
+      - "tests/postgres/product-repository-permissions.test.sql"
+      - ".github/workflows/postgres-repository-tests.yml"
+      - "package.json"
+      - "data/catalog.js"
+
+permissions:
+  contents: read
+
+jobs:
+  repository-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: almendras_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d almendras_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/almendras_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Instalar dependencia PostgreSQL
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund
+      - name: Confirmar base efímera
+        run: |
+          DB_NAME="$(psql "$DATABASE_URL" -X -At -v ON_ERROR_STOP=1 -c "SELECT current_database();")"
+          test "$DB_NAME" = "almendras_test"
+      - name: Aplicar esquema 1.1 en PostgreSQL 16
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/001_initial_v1.1.sql
+      - name: Importar y comparar catálogo de prueba
+        run: node scripts/import-catalog.js --apply --expect-database almendras_test --report /tmp/repository-catalog-comparison.json
+      - name: Crear rol de aplicación de solo lectura
+        shell: bash
+        run: |
+          APP_ROLE_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$APP_ROLE_PASSWORD"
+          echo "APP_ROLE_PASSWORD=$APP_ROLE_PASSWORD" >> "$GITHUB_ENV"
+          echo "APP_DATABASE_URL=postgresql://almendras_app_test:$APP_ROLE_PASSWORD@localhost:5432/almendras_test" >> "$GITHUB_ENV"
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/002_application_readonly.sql
+      - name: Verificar permisos mínimos y denegaciones
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/product-repository-permissions.test.sql
+      - name: Probar productRepository con el rol restringido
+        run: node --test tests/product-repository.test.js
+      - name: Publicar comparación del catálogo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entrega-1.2-repository-test-report
+          path: /tmp/repository-catalog-comparison.json
+          if-no-files-found: warn
