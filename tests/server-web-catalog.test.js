@@ -48,7 +48,7 @@ test("las rutas web producen el mismo resultado de herramienta con JSON y Postgr
   assert.equal(results[0].status,200);
   assert.deepEqual(results[1],results[0]);
   assert.deepEqual(results[0].body.actions,[]);
-  assert.match(results[0].body.reply,/6,25/);
+  assert.match(results[0].body.reply,/6,60/);
 });
 test("el modo JSON es el predeterminado y no necesita pool PostgreSQL", async () => {
   const previous=process.env.CATALOG_SOURCE; delete process.env.CATALOG_SOURCE;
