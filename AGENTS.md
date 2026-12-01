@@ -58,3 +58,14 @@
 - No dar por válida una modificación solo porque el commit se haya creado. Distinguir entre validación estática, prueba en navegador y publicación efectiva de GitHub Pages.
 - Si una modificación rompe `renderProducts()`, la cuadrícula, los filtros o el carrito, revertir o corregir antes de continuar. Documentar brevemente la causa y la solución.
 - No pasar a otra categoría hasta que la Fase 1 (Frutos secos) esté revisada y validada.
+
+
+## Excepción de arquitectura — Entrega 1.2 (solo rama feature/entrega-1.2-postgresql)
+- Esta excepción habilita exclusivamente el trabajo aislado de la Entrega 1.2 en la rama `feature/entrega-1.2-postgresql`; no modifica la arquitectura publicada ni autoriza despliegues.
+- Se permite preparar módulos de acceso a PostgreSQL (`db/pool.js`, repositorios y contratos), importadores y pruebas automatizadas conectadas únicamente a PostgreSQL efímero/de pruebas.
+- `data/catalog.js`, `data/commercial.json`, imágenes, precios, identificadores y referencias siguen siendo fuentes maestras de solo lectura durante esta entrega. El importador copia; no corrige ni completa datos.
+- La integración de `server.js`, rutas HTTP, carrito, pedidos, webhooks y servicios externos queda fuera de este bloque. No conectar Render, iZap, WhatsApp ni producción.
+- Prohibido leer, escribir, crear, modificar o mostrar archivos `.env`; la conexión de pruebas se proporciona por variables de entorno efímeras del runner.
+- El importador exige una confirmación explícita de base de datos de pruebas y rechaza cualquier base cuyo nombre no coincida con el nombre esperado.
+- No se permite añadir variantes ficticias. Los formatos calculados por kilogramo permanecen como cálculos de aplicación, no como filas de `product_variants`.
+- Esta excepción solo puede retirarse o ampliarse mediante autorización expresa y no debe propagarse a `main` ni a `test/entrega-1.1-postgresql`.

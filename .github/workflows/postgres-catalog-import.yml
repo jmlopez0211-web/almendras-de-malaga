@@ -1,0 +1,61 @@
+name: Entrega 1.2 — importación aislada de catálogo
+
+on:
+  push:
+    branches:
+      - feature/entrega-1.2-postgresql
+    paths:
+      - "AGENTS.md"
+      - "db/**"
+      - "scripts/import-catalog.js"
+      - "tests/catalog-contract.test.js"
+      - "database/001_initial_v1.1.sql"
+      - "data/catalog.js"
+      - "package.json"
+      - ".github/workflows/postgres-catalog-import.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  catalog-import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: almendras_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d almendras_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/almendras_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Instalar dependencia PostgreSQL
+        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund
+      - name: Validar contrato del catálogo
+        run: node --test tests/catalog-contract.test.js
+      - name: Aplicar esquema 1.1 en PostgreSQL efímero
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/001_initial_v1.1.sql
+      - name: Importar 151 productos y comparar exactamente
+        run: node scripts/import-catalog.js --apply --expect-database almendras_test --report /tmp/catalog-import-comparison.json
+      - name: Verificar idempotencia en segunda ejecución
+        run: node scripts/import-catalog.js --apply --expect-database almendras_test --report /tmp/catalog-import-comparison-repeat.json
+      - name: Publicar informes de comparación como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: entrega-1.2-catalog-comparison
+          path: /tmp/catalog-import-comparison*.json
+          if-no-files-found: warn

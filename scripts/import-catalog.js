@@ -1,0 +1,150 @@
+import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createPool, closePool } from "../db/pool.js";
+import { parseCatalogSource, sha256, buildCatalogRows } from "../db/catalogContract.js";
+import { importCatalogSnapshot } from "../db/catalogRepository.js";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = process.argv.slice(2);
+const apply = args.includes("--apply");
+const dryRun = args.includes("--dry-run") || !apply;
+const valueAfter = (flag) => {
+  const index = args.indexOf(flag);
+  return index >= 0 ? args[index + 1] : undefined;
+};
+const expectedDatabase = valueAfter("--expect-database");
+const reportPath = valueAfter("--report");
+
+async function main() {
+  const source = await readFile(resolve(root, "data/catalog.js"), "utf8");
+  const products = parseCatalogSource(source);
+  const rows = buildCatalogRows(products);
+  const sourceSha256 = sha256(source);
+  const ids = new Set(rows.map((row) => row.product_id));
+  if (ids.size !== rows.length) throw new Error("Hay product_id duplicados");
+  if (rows.length !== 151) throw new Error(`Recuento inesperado: ${rows.length}; se exigen 151 productos`);
+
+  const report = {
+    mode: dryRun ? "dry-run" : "apply",
+    sourcePath: "data/catalog.js",
+    sourceSha256,
+    sourceRef: process.env.GITHUB_SHA ?? process.env.CATALOG_SOURCE_REF ?? null,
+    expectedProducts: 151,
+    parsedProducts: rows.length,
+    priceCurrency: "EUR",
+    saleMode: "weight",
+    variantsCreated: 0,
+    imageMetadataPolicy: "Los campos ausentes o vacíos se guardan como NULL; source_snapshot conserva el JSON original.",
+    comparison: null
+  };
+
+  if (dryRun) {
+    report.comparison = {
+      status: "NOT_RUN_DATABASE_NOT_CONNECTED",
+      note: "Validación local de estructura y mapeo. No se ha abierto ninguna conexión ni escrito en PostgreSQL."
+    };
+    console.log(JSON.stringify(report, null, 2));
+    return;
+  }
+
+  if (expectedDatabase !== "almendras_test") {
+    throw new Error("Para --apply es obligatorio --expect-database almendras_test");
+  }
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL no está definida");
+  const pool = createPool();
+  const client = await pool.connect();
+  try {
+    const identity = await client.query("SELECT current_database() AS database_name, current_setting('server_version_num')::int AS server_version_num");
+    const dbName = identity.rows[0].database_name;
+    if (dbName !== expectedDatabase) throw new Error(`Base rechazada: ${dbName}; se esperaba ${expectedDatabase}`);
+    if (identity.rows[0].server_version_num < 130000) throw new Error("Se requiere PostgreSQL 13 o superior");
+
+    await client.query("BEGIN");
+    const imported = await importCatalogSnapshot(client, {
+      sourcePath: "data/catalog.js",
+      sourceRef: report.sourceRef,
+      sourceSha256,
+      rows
+    });
+
+    const dbResult = await client.query(
+      `SELECT p.product_id, p.name, p.description, p.tag, p.category,
+              p.default_sale_mode, p.price_per_kg::text AS price_per_kg,
+              p.image, p.image_verified, p.image_credit, p.image_source, p.image_license,
+              r.source_snapshot
+         FROM products p
+         JOIN product_revisions r
+           ON r.product_id = p.product_id AND r.catalog_version_id = p.catalog_version_id
+        WHERE p.catalog_version_id = $1
+        ORDER BY p.product_id`,
+      [imported.versionId]
+    );
+    const dbRows = new Map(dbResult.rows.map((row) => [row.product_id, row]));
+    const differences = [];
+    for (const sourceRow of rows) {
+      const actual = dbRows.get(sourceRow.product_id);
+      if (!actual) {
+        differences.push({ productId: sourceRow.product_id, field: "*", expected: "present", actual: "missing" });
+        continue;
+      }
+      const checks = {
+        name: [sourceRow.name, actual.name],
+        description: [sourceRow.description, actual.description],
+        tag: [sourceRow.tag, actual.tag],
+        category: [sourceRow.category, actual.category],
+        default_sale_mode: [sourceRow.default_sale_mode, actual.default_sale_mode],
+        price_per_kg: [sourceRow.price_per_kg, actual.price_per_kg],
+        image: [sourceRow.image, actual.image],
+        image_verified: [sourceRow.image_verified, actual.image_verified],
+        image_credit: [sourceRow.image_credit, actual.image_credit],
+        image_source: [sourceRow.image_source, actual.image_source],
+        image_license: [sourceRow.image_license, actual.image_license]
+      };
+      for (const [field, [expected, value]] of Object.entries(checks)) {
+        if (expected !== value) differences.push({ productId: sourceRow.product_id, field, expected, actual: value });
+      }
+      const snapshot = typeof actual.source_snapshot === "string" ? JSON.parse(actual.source_snapshot) : actual.source_snapshot;
+      if (JSON.stringify(snapshot) !== JSON.stringify(sourceRow.source_snapshot)) {
+        differences.push({ productId: sourceRow.product_id, field: "source_snapshot", expected: "exact source JSON", actual: "different JSON" });
+      }
+    }
+    const globalCount = await client.query("SELECT count(*)::int AS count FROM products");
+    report.database = { name: dbName, postgresVersion: identity.rows[0].server_version_num };
+    report.catalogVersionId = imported.versionId;
+    report.importedProducts = imported.imported;
+    report.databaseProductsForVersion = dbRows.size;
+    report.totalProductsInTestDatabase = globalCount.rows[0].count;
+    report.comparison = {
+      status: differences.length === 0 && dbRows.size === 151 && globalCount.rows[0].count === 151 ? "PASS" : "FAIL",
+      sourceProducts: rows.length,
+      comparedProducts: dbRows.size,
+      differences: differences.slice(0, 100),
+      differenceCount: differences.length,
+      exactPrices: differences.every((d) => d.field !== "price_per_kg"),
+      imageMetadataPreserved: differences.every((d) => !["image", "image_verified", "image_credit", "image_source", "image_license", "source_snapshot"].includes(d.field))
+    };
+    if (report.comparison.status !== "PASS") throw new Error("La comparación del catálogo no ha superado los criterios exactos");
+    await client.query("COMMIT");
+  } catch (error) {
+    try { await client.query("ROLLBACK"); } catch {}
+    throw error;
+  } finally {
+    client.release();
+    await closePool();
+  }
+
+  const output = JSON.stringify(report, null, 2);
+  if (reportPath) {
+    const target = resolve(reportPath);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, output + "\n", "utf8");
+  }
+  console.log(output);
+}
+
+main().catch(async (error) => {
+  console.error("Importación de catálogo fallida:", error.message);
+  try { await closePool(); } catch {}
+  process.exitCode = 1;
+});
