@@ -17,7 +17,7 @@ test("el mapeo conserva precios y metadatos de imagen sin completar ausencias", 
     image: "", imageVerified: undefined, imageCredit: undefined,
     imageSource: "fuente", imageLicense: undefined
   });
-  assert.equal(row.price_per_kg, "12.3");
+  assert.equal(row.price_per_kg, "12.30");
   assert.equal(row.image, null);
   assert.equal(row.image_verified, false);
   assert.equal(row.image_credit, null);

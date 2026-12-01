@@ -2,7 +2,7 @@ import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPool, closePool } from "../db/pool.js";
-import { parseCatalogSource, sha256, buildCatalogRows } from "../db/catalogContract.js";
+import { parseCatalogSource, sha256, buildCatalogRows, stableJson } from "../db/catalogContract.js";
 import { importCatalogSnapshot } from "../db/catalogRepository.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -23,7 +23,7 @@ async function main() {
   const sourceSha256 = sha256(source);
   const ids = new Set(rows.map((row) => row.product_id));
   if (ids.size !== rows.length) throw new Error("Hay product_id duplicados");
-  if (rows.length !== 151) throw new Error(`Recuento inesperado: ${rows.length}; se exigen 151 productos`);
+  if (rows.length !== 151) throw new Error("Recuento inesperado: " + rows.length + "; se exigen 151 productos");
 
   const report = {
     mode: dryRun ? "dry-run" : "apply",
@@ -48,16 +48,14 @@ async function main() {
     return;
   }
 
-  if (expectedDatabase !== "almendras_test") {
-    throw new Error("Para --apply es obligatorio --expect-database almendras_test");
-  }
+  if (expectedDatabase !== "almendras_test") throw new Error("Para --apply es obligatorio --expect-database almendras_test");
   if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL no está definida");
   const pool = createPool();
   const client = await pool.connect();
   try {
     const identity = await client.query("SELECT current_database() AS database_name, current_setting('server_version_num')::int AS server_version_num");
     const dbName = identity.rows[0].database_name;
-    if (dbName !== expectedDatabase) throw new Error(`Base rechazada: ${dbName}; se esperaba ${expectedDatabase}`);
+    if (dbName !== expectedDatabase) throw new Error("Base rechazada: " + dbName + "; se esperaba " + expectedDatabase);
     if (identity.rows[0].server_version_num < 130000) throw new Error("Se requiere PostgreSQL 13 o superior");
 
     await client.query("BEGIN");
@@ -69,15 +67,12 @@ async function main() {
     });
 
     const dbResult = await client.query(
-      `SELECT p.product_id, p.name, p.description, p.tag, p.category,
-              p.default_sale_mode, p.price_per_kg::text AS price_per_kg,
-              p.image, p.image_verified, p.image_credit, p.image_source, p.image_license,
-              r.source_snapshot
-         FROM products p
-         JOIN product_revisions r
-           ON r.product_id = p.product_id AND r.catalog_version_id = p.catalog_version_id
-        WHERE p.catalog_version_id = $1
-        ORDER BY p.product_id`,
+      "SELECT p.product_id, p.name, p.description, p.tag, p.category, " +
+      "p.default_sale_mode, p.price_per_kg::text AS price_per_kg, " +
+      "p.image, p.image_verified, p.image_credit, p.image_source, p.image_license, r.source_snapshot " +
+      "FROM products p JOIN product_revisions r " +
+      "ON r.product_id = p.product_id AND r.catalog_version_id = p.catalog_version_id " +
+      "WHERE p.catalog_version_id = $1 ORDER BY p.product_id",
       [imported.versionId]
     );
     const dbRows = new Map(dbResult.rows.map((row) => [row.product_id, row]));
@@ -101,11 +96,11 @@ async function main() {
         image_source: [sourceRow.image_source, actual.image_source],
         image_license: [sourceRow.image_license, actual.image_license]
       };
-      for (const [field, [expected, value]] of Object.entries(checks)) {
-        if (expected !== value) differences.push({ productId: sourceRow.product_id, field, expected, actual: value });
+      for (const [field, values] of Object.entries(checks)) {
+        if (values[0] !== values[1]) differences.push({ productId: sourceRow.product_id, field, expected: values[0], actual: values[1] });
       }
       const snapshot = typeof actual.source_snapshot === "string" ? JSON.parse(actual.source_snapshot) : actual.source_snapshot;
-      if (JSON.stringify(snapshot) !== JSON.stringify(sourceRow.source_snapshot)) {
+      if (stableJson(snapshot) !== stableJson(sourceRow.source_snapshot)) {
         differences.push({ productId: sourceRow.product_id, field: "source_snapshot", expected: "exact source JSON", actual: "different JSON" });
       }
     }

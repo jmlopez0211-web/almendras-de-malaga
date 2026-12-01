@@ -3,11 +3,14 @@ import { createHash } from "node:crypto";
 const REQUIRED_FIELDS = ["name", "desc", "category", "price"];
 
 export function parseCatalogSource(source) {
-  const match = source.match(/window\\.PRODUCTS\\s*=\\s*(\\{[\\s\\S]*\\})\\s*;?\\s*$/);
-  if (!match) throw new Error("No se encontró la asignación window.PRODUCTS en data/catalog.js");
+  const marker = source.indexOf("window.PRODUCTS");
+  const equals = marker < 0 ? -1 : source.indexOf("=", marker);
+  const start = equals < 0 ? -1 : source.indexOf("{", equals);
+  if (start < 0) throw new Error("No se encontró la asignación window.PRODUCTS en data/catalog.js");
+  const candidate = source.slice(start).trim().replace(/;$/, "");
   let products;
   try {
-    products = JSON.parse(match[1]);
+    products = JSON.parse(candidate);
   } catch (error) {
     throw new Error("data/catalog.js no contiene un objeto JSON válido: " + error.message);
   }
@@ -32,12 +35,14 @@ export function mapCatalogProduct(productId, sourceProduct) {
     }
   }
   const priceText = String(sourceProduct.price);
-  if (!/^(?:0|[1-9]\\d*)(?:\\.\\d{1,2})?$/.test(priceText)) {
+  if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(priceText)) {
     throw new Error("Precio no representable exactamente con dos decimales: " + productId);
   }
   if (!Number.isFinite(Number(sourceProduct.price)) || Number(sourceProduct.price) < 0) {
     throw new Error("Precio inválido: " + productId);
   }
+  const parts = priceText.split(".");
+  const exactPrice = parts[0] + "." + (parts[1] || "").padEnd(2, "0");
   const optionalText = (value) => value === undefined || value === null || value === "" ? null : String(value);
   return {
     product_id: productId,
@@ -46,11 +51,9 @@ export function mapCatalogProduct(productId, sourceProduct) {
     tag: optionalText(sourceProduct.tag),
     category: String(sourceProduct.category),
     default_sale_mode: "weight",
-    price_per_kg: priceText,
+    price_per_kg: exactPrice,
     currency: "EUR",
     image: optionalText(sourceProduct.image),
-    // El esquema exige BOOLEAN NOT NULL; false representa no verificada.
-    // El snapshot JSON conserva la distinción exacta entre false y campo ausente.
     image_verified: sourceProduct.imageVerified === true,
     image_credit: optionalText(sourceProduct.imageCredit),
     image_source: optionalText(sourceProduct.imageSource),
@@ -62,4 +65,12 @@ export function mapCatalogProduct(productId, sourceProduct) {
 
 export function buildCatalogRows(products) {
   return Object.entries(products).map(([id, product]) => mapCatalogProduct(id, product));
+}
+
+export function stableJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    return "{" + Object.keys(value).sort().map((key) => JSON.stringify(key) + ":" + stableJson(value[key])).join(",") + "}";
+  }
+  return JSON.stringify(value);
 }
