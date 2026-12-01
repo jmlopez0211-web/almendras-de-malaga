@@ -328,6 +328,13 @@ BEGIN
   END IF;
   UPDATE public.web_auth_challenges SET consumed_at=now() WHERE id=p_challenge_id;
   v_customer_id := public.resolve_whatsapp_customer(v_phone);
+  IF EXISTS (
+    SELECT 1 FROM public.conversations
+    WHERE channel='whatsapp' AND external_conversation_id=substr(v_phone,2)
+      AND customer_id IS NOT NULL AND customer_id<>v_customer_id
+  ) THEN
+    RAISE EXCEPTION 'El teléfono ya está vinculado a una identidad de cliente incompatible';
+  END IF;
   UPDATE public.conversations SET customer_id=v_customer_id,updated_at=now()
   WHERE channel='whatsapp' AND external_conversation_id=substr(v_phone,2)
     AND customer_id IS NULL;
@@ -527,6 +534,7 @@ END
 $function$;
 
 -- Propiedad sin LOGIN y permisos de ejecución explícitos para el rol de aplicación.
+GRANT CREATE ON SCHEMA public TO almendras_order_executor;
 ALTER FUNCTION public.resolve_whatsapp_customer(TEXT) OWNER TO almendras_order_executor;
 ALTER FUNCTION public.ensure_whatsapp_conversation(UUID,TEXT,TEXT) OWNER TO almendras_order_executor;
 ALTER FUNCTION public.register_whatsapp_inbound(TEXT,TEXT,TEXT,TEXT,TEXT,JSONB,TEXT) OWNER TO almendras_order_executor;
@@ -540,6 +548,7 @@ ALTER FUNCTION public.enqueue_whatsapp_reply(UUID,UUID,TEXT,TEXT,TEXT) OWNER TO 
 ALTER FUNCTION public.claim_notification_outbox(TEXT,INTEGER) OWNER TO almendras_order_executor;
 ALTER FUNCTION public.complete_notification_outbox(UUID,TEXT,TEXT) OWNER TO almendras_order_executor;
 ALTER FUNCTION public.fail_notification_outbox(UUID,TEXT,TEXT,BOOLEAN,BOOLEAN) OWNER TO almendras_order_executor;
+REVOKE CREATE ON SCHEMA public FROM almendras_order_executor;
 
 REVOKE ALL ON public.web_auth_challenges,public.web_sessions,public.notification_outbox FROM PUBLIC,almendras_order_writer;
 REVOKE ALL ON FUNCTION public.resolve_whatsapp_customer(TEXT) FROM PUBLIC;
