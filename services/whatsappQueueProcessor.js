@@ -48,12 +48,15 @@ export async function processWhatsAppQueue({
           if(typeof aiReply!=="function")throw new Error("El asistente de WhatsApp no está disponible");
           const key="wa:"+data.phone_e164.replace(/^\\+/,"");
           const history=getHistory(key);
-          const answer=await aiReply(history,String(data.body).trim().slice(0,2000),"whatsapp");
-          saveHistory(key,answer.reply);
+          const message=String(data.body).trim().slice(0,2000);
+          const answer=await aiReply(history,message,"whatsapp");
+          const reply=typeof answer==="string"?answer:answer?.reply;
+          if(typeof reply!=="string"||!reply.trim())throw new Error("El asistente no devolvió una respuesta de texto");
+          saveHistory(key,message,reply);
           await enqueueWhatsAppReply(pool,{
             eventId:event.event_id,conversationId:data.conversation_id,
             phoneNumberId:data.phone_number_id||phoneNumberId,
-            recipientE164:data.phone_e164,body:answer.reply
+            recipientE164:data.phone_e164,body:reply
           });
         }
       }
