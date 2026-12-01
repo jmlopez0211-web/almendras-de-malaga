@@ -9,8 +9,11 @@ on:
       - "db/catalogContract.js"
       - "db/catalogRepository.js"
       - "db/pool.js"
+      - "db/orderRepository.js"
       - "scripts/import-catalog.js"
+      - "database/003_orders_idempotency_write_boundary.sql"
       - "tests/product-repository.test.js"
+      - "tests/order-repository.test.js"
       - "tests/server-web-catalog.test.js"
       - "tests/server-catalog-failure.test.js"
       - "tests/server-whatsapp-isolation.test.js"
@@ -19,9 +22,12 @@ on:
       - "tests/postgres/001_initial_v1.1.test.sql"
       - "tests/postgres/002_application_readonly.sql"
       - "tests/postgres/003_assistant_catalog_readonly.sql"
+      - "tests/postgres/004_order_writer_role.sql"
+      - "tests/postgres/005_order_writer_permissions.test.sql"
       - "tests/postgres/assistant-catalog-readonly-permissions.test.sql"
       - "tests/postgres/orders-readonly-audit.sql"
       - "tests/postgres/product-repository-permissions.test.sql"
+      - "docs/entrega-1.2d-orders-audit-contract.md"
       - ".github/workflows/postgres-repository-tests.yml"
       - "package.json"
       - "data/catalog.js"
@@ -32,7 +38,7 @@ permissions:
 jobs:
   repository-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
@@ -64,6 +70,8 @@ jobs:
         run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/001_initial_v1.1.sql
       - name: Aplicar migración de orden del catálogo
         run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/002_catalog_source_order.sql
+      - name: Aplicar frontera de escritura e idempotencia de pedidos 003
+        run: psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f database/003_orders_idempotency_write_boundary.sql
       - name: Verificar contrato transaccional del esquema de pedidos P01-P22
         run: |
           set -o pipefail
@@ -89,8 +97,25 @@ jobs:
         run: |
           set -o pipefail
           psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/orders-readonly-audit.sql 2>&1 | tee /tmp/orders-readonly-audit.txt
+      - name: Crear login efímero del escritor de pedidos
+        shell: bash
+        run: |
+          ORDER_WRITER_ROLE_PASSWORD="$(openssl rand -hex 32)"
+          export ORDER_WRITER_ROLE_PASSWORD
+          echo "::add-mask::$ORDER_WRITER_ROLE_PASSWORD"
+          echo "ORDER_WRITER_ROLE_PASSWORD=$ORDER_WRITER_ROLE_PASSWORD" >> "$GITHUB_ENV"
+          echo "ORDER_WRITER_DATABASE_URL=postgresql://almendras_order_writer:$ORDER_WRITER_ROLE_PASSWORD@localhost:5432/almendras_test" >> "$GITHUB_ENV"
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/004_order_writer_role.sql
+      - name: Verificar frontera SECURITY DEFINER y privilegios mínimos de pedidos
+        run: |
+          set -o pipefail
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f tests/postgres/005_order_writer_permissions.test.sql 2>&1 | tee /tmp/order-writer-permissions.txt
       - name: Probar productRepository con el rol restringido
         run: node --test tests/product-repository.test.js
+      - name: Probar creación, idempotencia, rollback y aislamiento de pedidos
+        run: |
+          set -o pipefail
+          node --test tests/order-repository.test.js 2>&1 | tee /tmp/order-repository-tests.txt
       - name: Publicar evidencias de catálogo y auditoría de pedidos
         if: always()
         uses: actions/upload-artifact@v4
@@ -100,4 +125,6 @@ jobs:
             /tmp/repository-catalog-comparison.json
             /tmp/orders-schema-contract-tests.txt
             /tmp/orders-readonly-audit.txt
+            /tmp/order-writer-permissions.txt
+            /tmp/order-repository-tests.txt
           if-no-files-found: warn
