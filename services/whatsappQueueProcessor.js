@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { claimWhatsAppEvents, enqueueWhatsAppReply, finishWhatsAppEvent } from "./whatsappWebhookService.js";
 
 function parseStructuredOrder(body) {
-  const match=/^PEDIDO:\\s*(\\{[\\s\\S]+\\})$/i.exec(String(body||"").trim());
-  if(!match)return null;
+  const source=String(body||"").trim();
+  if(!/^PEDIDO:/i.test(source))return null;
   let parsed;
-  try{parsed=JSON.parse(match[1]);}
+  try{parsed=JSON.parse(source.slice("PEDIDO:".length).trim());}
   catch{return {invalid:true};}
   if(!parsed||typeof parsed!=="object"||Array.isArray(parsed)||
      Object.keys(parsed).some(key=>key!=="items"&&key!=="customerNote")||
