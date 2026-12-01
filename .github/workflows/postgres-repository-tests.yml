@@ -71,6 +71,8 @@ jobs:
           node-version: 22
       - name: Instalar dependencia PostgreSQL
         run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund
+      - name: Validar sintaxis JavaScript de servidor, servicios y pruebas
+        run: npm run check
       - name: Confirmar base efímera
         run: |
           DB_NAME="$(psql "$DATABASE_URL" -X -At -v ON_ERROR_STOP=1 -c "SELECT current_database();")"
