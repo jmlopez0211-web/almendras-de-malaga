@@ -52,17 +52,18 @@ export async function dispatchNotificationOutbox({
       );
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        const retryable = response.status === 429 || response.status >= 500;
+        const retryable = response.status === 429;
+        const ambiguous = response.status === 408 || response.status >= 500;
         const db = await pool.connect();
         try {
           await db.query(
-            "SELECT public.fail_notification_outbox($1::uuid,$2,$3,$4,FALSE)",
-            [row.outbox_id, workerId, data.error?.message || "Graph API HTTP " + response.status, retryable]
+            "SELECT public.fail_notification_outbox($1::uuid,$2,$3,$4,$5)",
+            [row.outbox_id, workerId, data.error?.message || "Graph API HTTP " + response.status, retryable, ambiguous]
           );
         } finally {
           db.release();
         }
-        results.push({ outboxId: row.outbox_id, status: retryable ? "retry" : "dead" });
+        results.push({ outboxId: row.outbox_id, status: ambiguous ? "reconciliation_required" : retryable ? "retry" : "dead" });
         continue;
       }
       const providerMessageId = data.messages?.[0]?.id;
