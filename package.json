@@ -16,7 +16,8 @@
     "catalog:check": "node scripts/import-catalog.js --dry-run",
     "test:product-repository": "node --test tests/product-repository.test.js",
     "test:db-equivalence": "node --test tests/db-equivalence.test.js",
-    "test:server-integration": "node --test tests/server-web-catalog.test.js tests/server-catalog-failure.test.js tests/server-whatsapp-isolation.test.js"
+    "test:server-integration": "node --test tests/server-web-catalog.test.js tests/server-catalog-failure.test.js tests/server-whatsapp-isolation.test.js",
+    "test:phase-b": "node --test tests/phase-b-integration.test.js"
   },
   "engines": {
     "node": ">=20"
