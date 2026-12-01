@@ -11,6 +11,7 @@ on:
       - "db/catalogRepository.js"
       - "db/pool.js"
       - "db/orderRepository.js"
+      - "db/orderPool.js"
       - "scripts/import-catalog.js"
       - "database/003_orders_idempotency_write_boundary.sql"
       - "database/004_phase_b_identity_outbox.sql"
