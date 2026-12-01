@@ -4,6 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { getPool } from "./db/pool.js";
 import { loadAssistantCatalog, resolveCatalogSource } from "./services/assistantCatalogProvider.js";
+import { createWebAuthChallenge, verifyWebAuthChallenge, resolveWebSession } from "./services/customerIdentityService.js";
+import { createCustomerOrder, getCustomerOrder, listCustomerOrders } from "./services/orderService.js";
+import { dispatchNotificationOutbox } from "./services/outboxService.js";
+import { persistWhatsAppWebhook } from "./services/whatsappWebhookService.js";
+import { processWhatsAppQueue } from "./services/whatsappQueueProcessor.js";
 
 const PORT=Number(process.env.PORT||3000);
 const OPENAI_API_KEY=process.env.OPENAI_API_KEY;
@@ -170,6 +175,143 @@ async function handleChat(req,res,deps={}){
   return send(res,503,{error:"El asistente inteligente no está disponible ahora. Puedes consultar el catálogo o contactar por WhatsApp.",mode:"fallback"});
  }
 }
+
+function getPhaseBPool(deps={}) { return (deps.poolFactory || getPool)(); }
+function parseCookies(header="") {
+ const result={};
+ for(const part of String(header).split(";")){
+  const index=part.indexOf("=");if(index<0)continue;
+  const name=part.slice(0,index).trim(),value=part.slice(index+1).trim();
+  if(name)result[name]=value;
+ }
+ return result;
+}
+async function readJsonRequest(req,max=20000) {
+ if(!String(req.headers["content-type"]||"").toLowerCase().startsWith("application/json")){
+  const error=new Error("Content-Type debe ser application/json");error.statusCode=415;throw error;
+ }
+ return parseJson(await readBody(req,max));
+}
+function setPhaseBCors(req,res) {
+ const origin=req.headers.origin||"";
+ if(origin&&origin!==SITE_ORIGIN&&origin!=="http://localhost:8080"&&origin!=="http://127.0.0.1:8080"){
+  send(res,403,{error:"Origen no permitido"});return false;
+ }
+ res.setHeader("Access-Control-Allow-Origin",origin||SITE_ORIGIN);
+ res.setHeader("Access-Control-Allow-Credentials","true");
+ res.setHeader("Vary","Origin");
+ if(req.method==="OPTIONS"){
+  res.writeHead(204,{"Access-Control-Allow-Methods":"GET, POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type, Idempotency-Key, Authorization"});
+  res.end();return false;
+ }
+ return true;
+}
+async function resolveRequestIdentity(req,deps={}) {
+ const token=parseCookies(req.headers.cookie)["almendras_session"];
+ if(!token)return null;
+ return resolveWebSession(getPhaseBPool(deps),token);
+}
+async function runPhaseBWorker(deps={}) {
+ const pool=getPhaseBPool(deps);
+ const processResult=await processWhatsAppQueue({
+  pool,
+  aiReply:(history,message,channel)=>aiReply(history,message,channel,PRODUCTS,deps.fetchImpl||fetch),
+  createOrder:(args)=>createCustomerOrder({
+   pool,input:args.input,context:args.context,requestKey:args.requestKey,
+   phoneNumberId:WA_PHONE_ID,originatingMessageId:args.originatingMessageId,
+   conversationId:args.conversationId
+  }),
+  getHistory:(key)=>sessions.get(key)||[],
+  saveHistory:(key,answer)=>{
+   const history=sessions.get(key)||[];
+   saveSession(key,[...history,{role:"assistant",content:answer}].slice(-MAX_HISTORY));
+  },
+  phoneNumberId:WA_PHONE_ID
+ });
+ let outboxResult={claimed:0,results:[]};
+ if(WA_TOKEN&&WA_PHONE_ID&&WA_API_VERSION){
+  outboxResult=await dispatchNotificationOutbox({
+   pool,accessToken:WA_TOKEN,phoneNumberId:WA_PHONE_ID,apiVersion:WA_API_VERSION,
+   fetchImpl:deps.fetchImpl||fetch
+  });
+ }
+ return {webhooks:processResult,outbox:outboxResult};
+}
+function constantTimeTokenMatch(expected,provided) {
+ if(typeof expected!=="string"||!expected||typeof provided!=="string")return false;
+ try{return crypto.timingSafeEqual(Buffer.from(expected),Buffer.from(provided))}catch{return false}
+}
+async function handlePhaseBRequest(req,res,deps={}) {
+ if(!setPhaseBCors(req,res))return;
+ const url=new URL(req.url,"http://localhost");
+ if(url.pathname==="/api/auth/whatsapp/challenge"&&req.method==="POST"){
+  if(!rateLimit("phase-b-auth:"+getClientKey(req)))return send(res,429,{error:"Demasiadas solicitudes de verificación"});
+  try{
+   const body=await readJsonRequest(req,4000);
+   if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["phone","consent"].includes(k))||body.consent!==true)
+    return send(res,400,{error:"Se requiere teléfono y consentimiento explícito para enviar el código por WhatsApp"});
+   const challenge=await createWebAuthChallenge(getPhaseBPool(deps),{phone:body.phone,phoneNumberId:WA_PHONE_ID});
+   return send(res,202,{challengeId:challenge.challengeId,delivery:"queued",expiresInSeconds:600});
+  }catch(error){return send(res,error.statusCode||400,{error:error.statusCode?error.message:"No se pudo iniciar la verificación"})}
+ }
+ if(url.pathname==="/api/auth/whatsapp/verify"&&req.method==="POST"){
+  try{
+   const body=await readJsonRequest(req,4000);
+   if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["challengeId","phone","code"].includes(k)))
+    return send(res,400,{error:"Solicitud de verificación no válida"});
+   const verified=await verifyWebAuthChallenge(getPhaseBPool(deps),body);
+   if(!verified)return send(res,401,{error:"Código incorrecto, caducado o agotado"});
+   const secure=process.env.NODE_ENV==="test"?"":"; Secure";
+   res.setHeader("Set-Cookie","almendras_session="+verified.token+"; HttpOnly; SameSite=None"+secure+"; Path=/; Max-Age=43200");
+   return send(res,200,{ok:true,expiresInSeconds:43200});
+  }catch(error){return send(res,error.statusCode||400,{error:error.statusCode?error.message:"No se pudo verificar la sesión"})}
+ }
+ if(url.pathname==="/api/auth/session"&&req.method==="GET"){
+  try{
+   const context=await resolveRequestIdentity(req,deps);
+   return context?send(res,200,{authenticated:true}):send(res,401,{authenticated:false});
+  }catch{return send(res,503,{error:"No se pudo validar la sesión"})}
+ }
+ if(url.pathname==="/api/orders"&&req.method==="GET"){
+  try{
+   const context=await resolveRequestIdentity(req,deps);
+   if(!context)return send(res,401,{error:"Sesión verificada requerida"});
+   const limit=Number(url.searchParams.get("limit")||20),offset=Number(url.searchParams.get("offset")||0);
+   const orders=await listCustomerOrders({pool:getPhaseBPool(deps),context,pagination:{limit,offset}});
+   return send(res,200,{orders});
+  }catch(error){return send(res,error.statusCode||400,{error:error.message||"No se pudieron consultar los pedidos"})}
+ }
+ if(url.pathname==="/api/orders"&&req.method==="POST"){
+  try{
+   const context=await resolveRequestIdentity(req,deps);
+   if(!context)return send(res,401,{error:"Sesión verificada requerida"});
+   const body=await readJsonRequest(req,20000);
+   const result=await createCustomerOrder({pool:getPhaseBPool(deps),input:body,context,requestKey:req.headers["idempotency-key"],phoneNumberId:WA_PHONE_ID});
+   return send(res,result.replayed?200:201,{orderId:result.orderId,requestKey:result.requestKey,replayed:result.replayed,status:"pending_confirmation"});
+  }catch(error){return send(res,error.statusCode||400,{error:error.message||"No se pudo registrar la solicitud de pedido",code:error.code})}
+ }
+ const orderPrefix="/api/orders/";
+ if(url.pathname.startsWith(orderPrefix)&&req.method==="GET"){
+  try{
+   const context=await resolveRequestIdentity(req,deps);
+   if(!context)return send(res,401,{error:"Sesión verificada requerida"});
+   const orderId=url.pathname.slice(orderPrefix.length);
+   if(!/^[0-9a-f-]{36}$/i.test(orderId))return send(res,400,{error:"Identificador de pedido no válido"});
+   const order=await getCustomerOrder({pool:getPhaseBPool(deps),orderId,context});
+   if(!order)return send(res,404,{error:"Pedido no encontrado"});
+   return send(res,200,{order});
+  }catch(error){return send(res,error.statusCode||400,{error:error.message||"No se pudo consultar el pedido"})}
+ }
+ if(url.pathname==="/internal/workers/phase-b"&&req.method==="POST"){
+  const auth=String(req.headers.authorization||"");
+  const provided=auth.startsWith("Bearer ")?auth.slice(7):"";
+  if(!constantTimeTokenMatch(process.env.PHASE_B_WORKER_TOKEN,provided))return send(res,401,{error:"No autorizado"});
+  try{return send(res,200,await runPhaseBWorker(deps))}
+  catch(error){console.error("Fase B worker:",error.message);return send(res,503,{error:"Worker no disponible"})}
+ }
+ return send(res,404,{error:"Not found"});
+}
+
 function verifyWhatsAppSignature(raw,signature){
  if(!WA_APP_SECRET||!signature?.startsWith("sha256="))return false;
  const expected="sha256="+crypto.createHmac("sha256",WA_APP_SECRET).update(raw).digest("hex");
@@ -206,6 +348,8 @@ async function handleRequest(req,res,deps={}){
  const url=new URL(req.url,"http://localhost");
  if(req.method==="GET"&&url.pathname==="/health")return send(res,200,{ok:true,service:"almendras-assistant",aiConfigured:Boolean(OPENAI_API_KEY),whatsappConfigured:Boolean(WA_TOKEN&&WA_PHONE_ID&&WA_VERIFY&&WA_APP_SECRET&&WA_API_VERSION)});
  if(url.pathname==="/api/chat"&&(req.method==="POST"||req.method==="OPTIONS"))return handleChat(req,res,deps);
+  if(url.pathname.startsWith("/api/auth/")||url.pathname.startsWith("/api/orders")||url.pathname==="/internal/workers/phase-b")
+   return handlePhaseBRequest(req,res,deps);
  if(url.pathname==="/webhook/whatsapp"&&req.method==="GET"){
   const mode=url.searchParams.get("hub.mode"),token=url.searchParams.get("hub.verify_token"),challenge=url.searchParams.get("hub.challenge");
   if(mode==="subscribe"&&WA_VERIFY&&token===WA_VERIFY)return send(res,200,challenge||"");
@@ -217,9 +361,14 @@ async function handleRequest(req,res,deps={}){
    if(!verifyWhatsAppSignature(raw,req.headers["x-hub-signature-256"]))return send(res,401,{error:"Firma inválida"});
    const payload=parseJson(raw);
    if(!payload||typeof payload!=="object"||!Array.isArray(payload.entry))return send(res,400,{error:"Webhook inválido"});
-   send(res,200,{received:true});processWhatsApp(payload).catch(e=>console.error("Webhook processing:",e.message));return;
-  }catch(e){return send(res,e.statusCode||400,{error:"Webhook inválido"})}
+   const persisted=await persistWhatsAppWebhook(getPhaseBPool(deps),payload);
+   send(res,200,{received:true,persisted:persisted.filter(item=>item.inserted).length,duplicates:persisted.filter(item=>!item.inserted).length});
+   // The database event is committed before HTTP 200; post-ack work is retriable.
+   queueMicrotask(()=>runPhaseBWorker(deps).catch(error=>console.error("WhatsApp durable worker:",error.message)));
+   return;
+  }catch(e){console.error("WhatsApp webhook persistence:",e.message);return send(res,e.statusCode||503,{error:e.statusCode?"Webhook inválido":"No se pudo persistir el webhook"})}
  }
+
  return send(res,404,{error:"Not found"});
 }
 export function createServer(deps={}){
