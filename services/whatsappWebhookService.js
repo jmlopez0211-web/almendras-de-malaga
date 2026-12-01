@@ -1,0 +1,95 @@
+import { createHash, randomUUID } from "node:crypto";
+
+function sha256(value) {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function toE164(value) {
+  const digits = String(value || "");
+  if (!/^\d{8,15}$/.test(digits)) throw new TypeError("El remitente Cloud API no tiene formato telefónico válido");
+  return "+" + digits;
+}
+
+export async function persistWhatsAppWebhook(pool, payload) {
+  if (!pool || typeof pool.connect !== "function") throw new TypeError("Se requiere un pool PostgreSQL");
+  if (!payload || !Array.isArray(payload.entry)) throw new TypeError("Webhook WhatsApp no válido");
+  const persisted = [];
+  for (const entry of payload.entry) {
+    for (const change of entry.changes || []) {
+      const value = change.value || {};
+      const phoneNumberId = String(value.metadata?.phone_number_id || "");
+      if (!/^\d{5,30}$/.test(phoneNumberId)) continue;
+      for (const message of value.messages || []) {
+        if (!message?.id || !message?.from) continue;
+        const phoneE164 = toE164(message.from);
+        const messageType = [
+          "text", "image", "video", "audio", "document", "sticker",
+          "location", "contacts", "interactive"
+        ].includes(message.type) ? message.type : "unknown";
+        const body = messageType === "text" ? String(message.text?.body || "").slice(0, 2000) : "";
+        const envelope = {
+          message_id: String(message.id),
+          phone_e164: phoneE164,
+          phone_number_id: phoneNumberId,
+          message_type: messageType,
+          body
+        };
+        const client = await pool.connect();
+        try {
+          const result = await client.query(
+            "SELECT * FROM public.register_whatsapp_inbound($1,$2,$3,$4,$5,$6::jsonb,$7)",
+            [
+              phoneE164,
+              phoneNumberId,
+              String(message.id),
+              messageType,
+              body,
+              JSON.stringify(envelope),
+              sha256(JSON.stringify(envelope))
+            ]
+          );
+          if (result.rows[0]) persisted.push(result.rows[0]);
+        } finally {
+          client.release();
+        }
+      }
+    }
+  }
+  return persisted;
+}
+
+export async function claimWhatsAppEvents(pool, workerId = "wa-worker-" + randomUUID(), limit = 20) {
+  const result = await pool.query(
+    "SELECT * FROM public.claim_whatsapp_events($1,$2)",
+    [workerId, limit]
+  );
+  return result.rows;
+}
+
+export async function finishWhatsAppEvent(pool, {
+  eventId,
+  workerId,
+  outcome,
+  error = null,
+  delaySeconds = 60
+}) {
+  const result = await pool.query(
+    "SELECT public.finish_whatsapp_event($1::uuid,$2,$3,$4,$5) AS updated",
+    [eventId, workerId, outcome, error, delaySeconds]
+  );
+  return Boolean(result.rows[0]?.updated);
+}
+
+export async function enqueueWhatsAppReply(pool, {
+  eventId,
+  conversationId,
+  phoneNumberId,
+  recipientE164,
+  body
+}) {
+  const result = await pool.query(
+    "SELECT public.enqueue_whatsapp_reply($1::uuid,$2::uuid,$3,$4,$5) AS outbox_id",
+    [eventId, conversationId, phoneNumberId, recipientE164.replace(/^\+/, ""), body]
+  );
+  return result.rows[0]?.outbox_id;
+}
