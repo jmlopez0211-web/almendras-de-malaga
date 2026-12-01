@@ -87,7 +87,6 @@ export async function createCustomerOrder({
 
   const client = await pool.connect();
   try {
-    await client.query("BEGIN");
     let resolvedConversationId = conversationId;
     if (!resolvedConversationId) {
       const result = await client.query(
@@ -111,9 +110,8 @@ export async function createCustomerOrder({
       items
     };
 
-    // createOrder owns the transaction boundary. Use a dedicated client
-    // connection and release it after its internal COMMIT/ROLLBACK.
-    await client.query("ROLLBACK");
+    // The verified channel conversation is prepared before createOrder opens
+    // its transaction. The order and its outbox intent are atomic together.
     const result = await createOrder(client, orderInput, {
       afterCreate: async (created, { client: transactionClient }) => {
         const body = "Hemos recibido tu solicitud de pedido " + created.orderId +
