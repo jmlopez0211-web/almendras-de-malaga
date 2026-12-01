@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { getPool } from "./db/pool.js";
+import { getOrderPool } from "./db/orderPool.js";
 import { loadAssistantCatalog, resolveCatalogSource } from "./services/assistantCatalogProvider.js";
 import { createWebAuthChallenge, verifyWebAuthChallenge, resolveWebSession } from "./services/customerIdentityService.js";
 import { createCustomerOrder, getCustomerOrder, listCustomerOrders } from "./services/orderService.js";
@@ -176,7 +177,7 @@ async function handleChat(req,res,deps={}){
  }
 }
 
-function getPhaseBPool(deps={}) { return (deps.poolFactory || getPool)(); }
+function getPhaseBPool(deps={}) { return (deps.orderPoolFactory || deps.poolFactory || getOrderPool)(); }
 function parseCookies(header="") {
  const result={};
  for(const part of String(header).split(";")){
