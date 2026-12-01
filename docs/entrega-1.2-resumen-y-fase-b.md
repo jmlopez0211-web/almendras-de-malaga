@@ -2,7 +2,7 @@
 
 **Rama:** `feature/entrega-1.2-postgresql`  
 **Referencia de cierre revisada:** `266caf95bd90322f2c11479648cc755f407e3670`  
-**Estado de este documento:** resumen de la entrega y contrato previo a implementación. No autoriza cambios de integración ni despliegues.
+**Estado de este documento:** Entrega 1.2 (1.2a–1.2d) y Fase A cerradas formalmente. Las decisiones técnicas de Fase B quedan aprobadas como contrato; esto no inicia su implementación ni autoriza despliegues.
 
 ## 1. Resumen ejecutivo
 
@@ -76,9 +76,9 @@ Fase B queda definida como el siguiente contrato de diseño. No se implementa en
 
 ### B1. Resolución de identidad de cliente por canal
 
-- **Web:** el servidor debe derivar la identidad de una sesión autenticada y validada. El `session_id` temporal del chat, el nombre y el teléfono escritos en el formulario no constituyen por sí solos autenticación.
-- **WhatsApp:** el número remitente recibido en un webhook con firma válida puede servir como identificador de canal para resolver un cliente existente o iniciar un proceso de vinculación. Antes de asociarlo a un `customer_id`, se deben aplicar reglas aprobadas de normalización E.164, unicidad, verificación y tratamiento de números compartidos/cambiados.
-- Ningún canal podrá autorizar consultas usando un `customer_id` libremente enviado por el navegador o incluido sin validación en un mensaje.
+- **Web:** la identidad se resolverá mediante identificación verificada en servidor. El `session_id` temporal del chat, el nombre y el teléfono escritos en el formulario no constituyen por sí solos autenticación.
+- **WhatsApp:** el cliente se resolverá y vinculará mediante el teléfono remitente verificado por Cloud API (`msg.from`), recibido en un webhook cuya firma también debe validarse.
+- Nunca se aceptará un `customerId` enviado directamente desde el navegador como prueba de identidad. Ningún canal podrá autorizar consultas usando un identificador de cliente no validado.
 - El servicio de aplicación generará un contexto de acceso confiable después de resolver y autorizar la identidad.
 
 ### B2. Servicio intermedio entre las entradas y `db/orderRepository.js`
@@ -87,6 +87,8 @@ Fase B queda definida como el siguiente contrato de diseño. No se implementa en
 - Esa capa será responsable de validar el contexto autenticado, normalizar la solicitud, validar productos y snapshots contra la fuente de catálogo aprobada, calcular/normalizar importes decimales, generar la clave de solicitud y construir la entrada del repositorio.
 - Las rutas no accederán directamente a tablas ni duplicarán reglas de negocio SQL.
 - El servicio llamará a `createOrder`, `findOrderById`, `findOrderByRequestKey` y `listOrdersForCustomer` usando una conexión obtenida del pool y liberada en `finally`.
+- Se adopta oficialmente la firma de cuatro argumentos `listOrdersForCustomer(client, customerId, pagination, accessContext)`, ya implementada en `db/orderRepository.js`. `accessContext.customerId` debe proceder exclusivamente del contexto autenticado del servidor y coincidir con `customerId`.
+- La huella SHA-256 se calcula y valida en la capa de repositorio sobre el payload validado y su representación canónica; un hash aportado por el navegador nunca será autoritativo. La huella no sustituye autenticación ni autorización.
 - No se ejecutarán llamadas a IA, WhatsApp, iZap ni otros sistemas externos dentro de la transacción PostgreSQL.
 
 ### B3. Idempotencia persistente y trazabilidad de mensajes
@@ -107,26 +109,26 @@ Fase B queda definida como el siguiente contrato de diseño. No se implementa en
 
 ### B5. Pruebas aisladas, sin número real ni efectos externos
 
-- Usar PostgreSQL efímero `almendras_test`, fixtures controlados y rollback/limpieza verificable.
+- Usar PostgreSQL efímero `almendras_test`, fixtures controlados y rollback/limpieza verificable. La migración 003 conserva su barrera exclusiva para `almendras_test` hasta que se autorice expresamente una migración específica para el entorno integrado.
 - Simular sesiones web, remitentes WhatsApp y firmas HMAC con secretos de prueba; no usar teléfonos reales ni números comerciales.
 - Sustituir Graph API, OpenAI y otros servicios externos por dobles/mocks deterministas. Ninguna prueba enviará mensajes reales ni consumirá servicios comerciales.
 - Probar identidad válida/ausente/contradictoria, aislamiento entre clientes, repetición concurrente de webhooks, reinicio/reprocesamiento, fallos de worker, reintentos, respuesta ambigua de proveedor y recuperación de outbox.
 - Probar atomicidad pedido+outbox, unicidad de eventos, ausencia de pedidos duplicados y conservación del pedido ante fallo de notificación.
 - Verificar explícitamente que no se alteran el catálogo, las fotos, los precios ni el flujo comercial existente.
 
-## 5. Tres decisiones pendientes de aprobación antes de implementar Fase B
+## 5. Decisiones técnicas aprobadas para Fase B
 
-Estas decisiones quedan abiertas. El contrato anterior fija las garantías de seguridad, pero no selecciona unilateralmente las políticas comerciales o de identidad que requieren aprobación.
+Las tres decisiones que estaban pendientes quedan aprobadas y fijadas como criterio obligatorio de diseño para cualquier implementación futura:
 
-1. **Identidad del cliente y vinculación de canales.** Aprobar el mecanismo concreto de sesión autenticada web y las reglas para vincular un número de WhatsApp con un cliente: teléfono verificado, números compartidos/cambiados, clientes sin teléfono y resolución de conflictos. Hasta esa aprobación no se creará ni asociará identidad de cliente desde datos no verificados.
+1. **Identidad y vinculación de clientes.** En WhatsApp, el cliente se resolverá y vinculará mediante el teléfono remitente verificado por Cloud API (`msg.from`), con validación de la firma del webhook. En la web, la identidad se resolverá mediante identificación verificada en servidor. Nunca se aceptará un `customerId` enviado directamente desde el navegador como prueba de identidad.
 
-2. **Firma de `listOrdersForCustomer` y frontera de confianza de SHA-256.** Aprobar la firma de aplicación con cuatro argumentos `listOrdersForCustomer(client, customerId, pagination, accessContext)`, donde `accessContext.customerId` procede exclusivamente de la sesión/contexto autenticado del servidor y debe coincidir con `customerId`. Aprobar también que la huella SHA-256 se calcule en backend sobre una representación canónica, versionada y normalizada del payload validado; el hash enviado por el navegador nunca será autoritativo. Una misma `request_key` con payload canónico idéntico recupera el mismo pedido; con payload distinto produce conflicto. La huella no sustituye autenticación ni autorización.
+2. **Firma de `listOrdersForCustomer` y huella SHA-256.** Se adopta oficialmente la firma de cuatro argumentos `listOrdersForCustomer(client, customerId, pagination, accessContext)`, ya implementada en `db/orderRepository.js`. `accessContext.customerId` debe proceder exclusivamente del contexto autenticado del servidor y coincidir con `customerId`. Se mantiene el cálculo de la huella SHA-256 en la capa de repositorio sobre el payload validado y canónico; cualquier hash enviado por el navegador carece de autoridad. La huella no sustituye autenticación ni autorización.
 
-3. **Paso de `almendras_test` a entorno integrado.** Aprobar por separado el entorno destino, las credenciales/roles, la estrategia de migración y rollback, la observabilidad y la ventana de activación. La barrera de migración 003 exige exactamente `almendras_test`; por tanto, no se debe ejecutar en otra base ni retirar/modificar esa protección sin un diseño y autorización explícitos. El estado verde de CI no autoriza el paso a Render ni a producción.
+3. **Entorno de ejecución y migración 003.** La migración 003 conserva su barrera exclusiva para la base `almendras_test`. No se retirará ni modificará esa protección ni se ejecutará la migración en el entorno integrado hasta que se autorice expresamente una migración específica para dicho entorno, con destino, credenciales/roles, estrategia de rollback, observabilidad y ventana de activación definida.
 
-## 6. Fuera de alcance hasta la aprobación
+## 6. Fuera de alcance hasta una autorización de implementación
 
-Hasta que se revisen y aprueben las tres decisiones anteriores:
+Aunque las decisiones técnicas anteriores ya están aprobadas, no se inicia desarrollo ni integración en este cierre documental. Hasta que se autorice expresamente abrir la implementación de Fase B:
 
 - No modificar `server.js`, rutas HTTP, carrito, `processWhatsApp()`, `sendWhatsApp()` ni el webhook.
 - No conectar `db/orderRepository.js` a ningún punto de entrada ni crear endpoints de pedidos.
@@ -134,7 +136,7 @@ Hasta que se revisen y aprueben las tres decisiones anteriores:
 - No cambiar catálogo, fotos, precios, identificadores, Render, iZap, WhatsApp ni `.env`.
 - No ejecutar envíos reales, despliegues ni migraciones integradas.
 
-**Criterio de salida:** revisión y aprobación explícita de las tres decisiones; después, plan de implementación y pruebas aisladas aprobado antes de cualquier cambio de código.
+**Criterio de salida de este cierre:** Entrega 1.2 y Fase A quedan cerradas, y las tres decisiones de Fase B quedan aprobadas documentalmente. La implementación de Fase B requiere una decisión posterior y un plan de trabajo aprobado antes de cualquier cambio de código.
 
 ---
-Documento de síntesis y contrato de diseño. La referencia de código y CI es el commit `266caf95bd90322f2c11479648cc755f407e3670`; este documento no afirma que Fase B esté implementada.
+Documento de síntesis y contrato de diseño. La referencia de código y CI es el commit `266caf95bd90322f2c11479648cc755f407e3670`; este documento registra el cierre de Entrega 1.2/Fase A y la aprobación del contrato de Fase B, pero no afirma que Fase B esté implementada.
