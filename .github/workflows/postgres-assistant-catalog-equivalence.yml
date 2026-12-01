@@ -15,6 +15,10 @@ on:
       - "services/assistantCatalogProvider.js"
       - "tests/catalog-contract.test.js"
       - "tests/db-equivalence.test.js"
+      - "tests/server-web-catalog.test.js"
+      - "tests/server-catalog-failure.test.js"
+      - "tests/server-whatsapp-isolation.test.js"
+      - "server.js"
       - "tests/postgres/003_assistant_catalog_readonly.sql"
       - "tests/postgres/assistant-catalog-readonly-permissions.test.sql"
       - ".github/workflows/postgres-assistant-catalog-equivalence.yml"
@@ -78,3 +82,5 @@ jobs:
           CATALOG_SOURCE: json
           EXPECT_INACTIVE_FIXTURE: "1"
         run: npm run test:db-equivalence
+      - name: Probar integración HTTP web, errores 503 y aislamiento de WhatsApp
+        run: npm run test:server-integration
