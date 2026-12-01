@@ -237,9 +237,12 @@ export async function findOrderByRequestKey(client, requestKey, accessContext) {
   return mapOrderRow(result.rows[0]);
 }
 
-export async function listOrdersForCustomer(client, customerId, pagination = {}) {
+export async function listOrdersForCustomer(client, customerId, pagination = {}, accessContext) {
   assertClient(client);
-  const authorizedCustomerId = normalizeAccessContext({ customerId });
+  const authorizedCustomerId = normalizeAccessContext(accessContext);
+  if (customerId !== authorizedCustomerId) {
+    throw new Error("customerId solicitado no coincide con accessContext.customerId autorizado");
+  }
   const limit = pagination.limit ?? 20;
   const offset = pagination.offset ?? 0;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit debe estar entre 1 y 100");
