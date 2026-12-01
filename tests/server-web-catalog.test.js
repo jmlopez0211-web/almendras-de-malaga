@@ -33,7 +33,7 @@ function responseQueue() {
     const computed=JSON.parse(toolOutput.output);
     assert.equal(computed.subtotal,6.6);
     assert.equal(computed.pricePerKg,13.2);
-    return new Response(JSON.stringify({output:[{type:"message",content:[{type:"output_text",text:"Precio calculado: 6,25 €"}]}]}),{status:200});
+    return new Response(JSON.stringify({output:[{type:"message",content:[{type:"output_text",text:"Precio calculado: 6,60 €"}]}]}),{status:200});
   };
 }
 async function chat(base) {
