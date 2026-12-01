@@ -29,7 +29,7 @@ function normalizeItems(items) {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
       throw new TypeError("items[" + index + "] debe ser un objeto");
     }
-    const allowed = ["productId", "productVariantId", "quantity", "weightGramsPerUnit", "unitLabelSnapshot"];
+    const allowed = ["productId", "productVariantId", "quantity", "weightGramsPerUnit"];
     if (Object.keys(item).some((key) => !allowed.includes(key))) {
       throw new TypeError("La línea " + index + " contiene campos no admitidos");
     }
@@ -48,7 +48,7 @@ function normalizeItems(items) {
       productVariantId: item.productVariantId ?? null,
       quantity: item.quantity,
       weightGramsPerUnit: grams,
-      unitLabelSnapshot: item.unitLabelSnapshot ?? (grams === null ? "ud" : "g")
+      unitLabelSnapshot: null
     };
   });
 }
