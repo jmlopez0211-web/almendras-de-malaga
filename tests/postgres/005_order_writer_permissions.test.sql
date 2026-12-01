@@ -72,6 +72,31 @@ BEGIN
     END IF;
   END LOOP;
 
+  -- Los tres triggers que leen/escriben tablas sensibles se ejecutan con
+  -- el propietario técnico y search_path fijo; su lógica original se conserva.
+  FOREACH v_function IN ARRAY ARRAY[
+    'public.lock_order_item_parent_orders()',
+    'public.assert_order_subtotal_matches_items()',
+    'public.log_order_initial_status()'
+  ] LOOP
+    SELECT pg_get_userbyid(p.proowner) INTO v_owner
+    FROM pg_proc p WHERE p.oid = v_function::regprocedure;
+    IF v_owner <> 'almendras_order_executor' THEN
+      RAISE EXCEPTION 'El trigger function % debe pertenecer a almendras_order_executor', v_function;
+    END IF;
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_proc p
+      WHERE p.oid = v_function::regprocedure
+        AND p.prosecdef
+        AND COALESCE(p.proconfig,ARRAY[]::TEXT[]) @> ARRAY['search_path=pg_catalog, public']
+    ) THEN
+      RAISE EXCEPTION 'El trigger function % debe ser SECURITY DEFINER con search_path fijo', v_function;
+    END IF;
+    IF has_function_privilege('almendras_order_writer', v_function, 'EXECUTE') THEN
+      RAISE EXCEPTION 'El escritor no debe ejecutar directamente el trigger function %', v_function;
+    END IF;
+  END LOOP;
+
   IF has_function_privilege('almendras_order_writer',
       'public.correct_order_status(uuid,text,text,text)', 'EXECUTE') THEN
     RAISE EXCEPTION 'El escritor no puede ejecutar correct_order_status';
