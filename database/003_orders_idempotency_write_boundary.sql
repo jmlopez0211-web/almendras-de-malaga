@@ -3,6 +3,14 @@
 -- No habilita rutas HTTP ni acceso a producción.
 BEGIN;
 
+DO $safety$
+BEGIN
+  IF current_database() <> 'almendras_test' THEN
+    RAISE EXCEPTION 'Migración 003 bloqueada: solo se permite en almendras_test (base actual: %)', current_database();
+  END IF;
+END
+$safety$;
+
 ALTER TABLE public.orders
   ADD COLUMN IF NOT EXISTS request_payload_sha256 CHAR(64);
 
@@ -148,6 +156,41 @@ BEGIN
 
   IF FOUND THEN
     IF v_existing_hash IS NOT NULL AND v_existing_hash = p_payload_sha256 THEN
+      -- La huella no sustituye la comprobación de ámbito: el mismo payload
+      -- debe corresponder al mismo cliente antes de devolver su UUID.
+      IF NULLIF(p_customer->>'id', '') IS NOT NULL THEN
+        IF (p_customer->>'id')::UUID IS DISTINCT FROM v_existing_customer_id THEN
+          RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='IDEMPOTENCY_CONFLICT',
+            DETAIL='La request_key no pertenece al cliente indicado.';
+        END IF;
+      ELSIF NULLIF(btrim(p_customer->>'phone_e164'), '') IS NOT NULL THEN
+        IF NOT EXISTS (
+          SELECT 1 FROM public.customers c
+          WHERE c.id=v_existing_customer_id AND c.phone_e164=NULLIF(btrim(p_customer->>'phone_e164'), '')
+        ) THEN
+          RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='IDEMPOTENCY_CONFLICT',
+            DETAIL='La request_key no pertenece al cliente indicado.';
+        END IF;
+      ELSIF NULLIF(btrim(p_customer->>'email'), '') IS NOT NULL THEN
+        IF NOT EXISTS (
+          SELECT 1 FROM public.customers c
+          WHERE c.id=v_existing_customer_id AND lower(c.email)=lower(btrim(p_customer->>'email'))
+        ) THEN
+          RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='IDEMPOTENCY_CONFLICT',
+            DETAIL='La request_key no pertenece al cliente indicado.';
+        END IF;
+      ELSIF NULLIF(btrim(p_customer->>'display_name'), '') IS NOT NULL THEN
+        IF NOT EXISTS (
+          SELECT 1 FROM public.customers c
+          WHERE c.id=v_existing_customer_id AND c.display_name=btrim(p_customer->>'display_name')
+        ) THEN
+          RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='IDEMPOTENCY_CONFLICT',
+            DETAIL='La request_key no pertenece al cliente indicado.';
+        END IF;
+      ELSE
+        RAISE EXCEPTION USING ERRCODE='P0001', MESSAGE='IDEMPOTENCY_CONFLICT',
+          DETAIL='No se puede verificar el cliente para repetir la solicitud.';
+      END IF;
       RETURN QUERY SELECT v_existing_id, v_existing_customer_id, p_request_key, v_existing_hash, TRUE;
       RETURN;
     END IF;
