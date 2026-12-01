@@ -50,14 +50,14 @@ test("findById devuelve un producto existente y null para un ID inexistente", as
   assert.equal(await findById(client, "__producto_que_no_existe__"), null);
 });
 
-test("listActive devuelve solo productos activos ordenados por ID", async () => {
+test("listActive devuelve solo productos activos y respeta el orden SQL", async () => {
   const rows = await listActive(client);
   assert.ok(rows.length > 0);
   assert.ok(rows.every((row) => row.active === true));
-  assert.deepEqual(
-    rows.map((row) => row.product_id),
-    [...rows.map((row) => row.product_id)].sort()
+  const expected = await client.query(
+    "SELECT product_id FROM public.products WHERE active = TRUE ORDER BY product_id LIMIT 200"
   );
+  assert.deepEqual(rows.map((row) => row.product_id), expected.rows.map((row) => row.product_id));
 });
 
 test("listActive filtra categorías y devuelve lista vacía si no hay coincidencias", async () => {
