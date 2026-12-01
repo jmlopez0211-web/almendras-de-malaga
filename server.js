@@ -251,6 +251,7 @@ async function handlePhaseBRequest(req,res,deps={}) {
    if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["phone","consent"].includes(k))||body.consent!==true)
     return send(res,400,{error:"Se requiere teléfono y consentimiento explícito para enviar el código por WhatsApp"});
    const challenge=await createWebAuthChallenge(getPhaseBPool(deps),{phone:body.phone,phoneNumberId:WA_PHONE_ID});
+   queueMicrotask(()=>runPhaseBWorker(deps).catch(error=>console.error("OTP outbox worker:",error.message)));
    return send(res,202,{challengeId:challenge.challengeId,delivery:"queued",expiresInSeconds:600});
   }catch(error){return send(res,error.statusCode||400,{error:error.statusCode?error.message:"No se pudo iniciar la verificación"})}
  }
@@ -361,10 +362,12 @@ async function handleRequest(req,res,deps={}){
    if(!verifyWhatsAppSignature(raw,req.headers["x-hub-signature-256"]))return send(res,401,{error:"Firma inválida"});
    const payload=parseJson(raw);
    if(!payload||typeof payload!=="object"||!Array.isArray(payload.entry))return send(res,400,{error:"Webhook inválido"});
-   const persisted=await persistWhatsAppWebhook(getPhaseBPool(deps),payload);
+   const persistWebhook=deps.persistWhatsAppWebhook || persistWhatsAppWebhook;
+   const persisted=await persistWebhook(getPhaseBPool(deps),payload);
    send(res,200,{received:true,persisted:persisted.filter(item=>item.inserted).length,duplicates:persisted.filter(item=>!item.inserted).length});
    // The database event is committed before HTTP 200; post-ack work is retriable.
-   queueMicrotask(()=>runPhaseBWorker(deps).catch(error=>console.error("WhatsApp durable worker:",error.message)));
+   const worker=deps.phaseBWorker || runPhaseBWorker;
+   queueMicrotask(()=>worker(deps).catch(error=>console.error("WhatsApp durable worker:",error.message)));
    return;
   }catch(e){console.error("WhatsApp webhook persistence:",e.message);return send(res,e.statusCode||503,{error:e.statusCode?"Webhook inválido":"No se pudo persistir el webhook"})}
  }
