@@ -11,7 +11,7 @@ Un fallo de conexión, consulta, vista vacía, orden incompleto, identificador d
 ## Pruebas
 - `npm run test:server-integration`: comparación de respuesta web JSON/PostgreSQL con llamada determinista a la herramienta de precio; fallo de catálogo 503 sin IA; aislamiento del webhook de WhatsApp.
 - `npm run test:db-equivalence`: igualdad de las 151 fichas, orden y snapshot.
-- Workflows previos: importación/idempotencia, permisos mínimos de repositorio y equivalencia de catálogo. Los workflows de importación y repositorio se amplían para comprobar sintaxis y pruebas de integración.
+- Workflows previos: importación/idempotencia, permisos mínimos de repositorio y equivalencia de catálogo. Los workflows anteriores siguen verificando importación, permisos y equivalencia; las pruebas HTTP de integración se ejecutan mediante el nuevo script de npm.
 
 Las pruebas usan bases PostgreSQL efímeras en CI. No despliegan ni cambian servicios externos.
 

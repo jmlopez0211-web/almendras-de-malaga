@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 
 test("el webhook de WhatsApp no invoca el proveedor PostgreSQL del canal web", async () => {
-  const env={CATALOG_SOURCE:"postgres",WHATSAPP_ACCESS_TOKEN:"test-token",WHATSAPP_PHONE_NUMBER_ID:"123456789",WHATSAPP_VERIFY_TOKEN:"verify",WHATSAPP_APP_SECRET:"secret",WHATSAPP_API_VERSION:"v23.0"};
+  const env={CATALOG_SOURCE:"postgres",WHATSAPP_ACCESS_TOKEN:"test-token",WHATSAPP_PHONE_NUMBER_ID:"123456789",WHATSAPP_VERIFY_TOKEN:"verify",WHATSAPP_APP_SECRET:"secret",WHATSAPP_API_VERSION:"v23.0",OPENAI_API_KEY:"test-openai-key"};
   const previous={}; for(const [k,v] of Object.entries(env)){previous[k]=process.env[k];process.env[k]=v;}
   const {createServer}=await import("../server.js");
   let catalogLoads=0;
