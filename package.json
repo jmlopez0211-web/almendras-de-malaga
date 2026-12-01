@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js",
+    "check": "node --check server.js && node --check db/orderPool.js && node --check db/orderRepository.js && node --check services/customerIdentityService.js && node --check services/orderService.js && node --check services/outboxService.js && node --check services/whatsappWebhookService.js && node --check services/whatsappQueueProcessor.js && node --check tests/phase-b-integration.test.js",
     "test": "node --test tests/*.test.js && node scripts/seo-check.js",
     "seo:check": "node scripts/seo-check.js",
     "seo:live": "node scripts/live-url-check.js",
