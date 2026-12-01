@@ -451,11 +451,11 @@ BEGIN
     SET status='reconciliation_required',locked_by=NULL,locked_until=NULL,
         last_error=COALESCE(last_error,'El worker perdió el lease durante un envío; conciliación manual requerida')
     WHERE status='sending' AND locked_until<now()
-    RETURNING message_id
+    RETURNING notification_outbox.message_id AS expired_message_id
   )
   UPDATE public.messages m SET delivery_status='reconciliation_required',
     error_detail='El worker perdió el lease durante un envío; conciliación manual requerida'
-  FROM expired e WHERE m.id=e.message_id;
+  FROM expired e WHERE m.id=e.expired_message_id;
 
   RETURN QUERY
   WITH picked AS (
