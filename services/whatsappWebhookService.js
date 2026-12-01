@@ -5,7 +5,7 @@ function sha256(value) {
 }
 function toE164(value) {
   const digits=String(value||"");
-  if(!/^\\d{8,15}$/.test(digits))throw new TypeError("El remitente Cloud API no tiene formato telefónico válido");
+  if(!/^[0-9]{8,15}$/.test(digits))throw new TypeError("El remitente Cloud API no tiene formato telefónico válido");
   return "+"+digits;
 }
 export async function persistWhatsAppWebhook(pool,payload) {
@@ -14,7 +14,7 @@ export async function persistWhatsAppWebhook(pool,payload) {
   const persisted=[];
   for(const entry of payload.entry)for(const change of entry.changes||[]){
     const value=change.value||{},phoneNumberId=String(value.metadata?.phone_number_id||"");
-    if(!/^\\d{5,30}$/.test(phoneNumberId))continue;
+    if(!/^[0-9]{5,30}$/.test(phoneNumberId))continue;
     for(const message of value.messages||[]){
       if(!message?.id||!message?.from)continue;
       const phoneE164=toE164(message.from);
