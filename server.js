@@ -223,9 +223,9 @@ async function runPhaseBWorker(deps={}) {
    conversationId:args.conversationId
   }),
   getHistory:(key)=>sessions.get(key)||[],
-  saveHistory:(key,answer)=>{
+  saveHistory:(key,message,reply)=>{
    const history=sessions.get(key)||[];
-   saveSession(key,[...history,{role:"assistant",content:answer}].slice(-MAX_HISTORY));
+   saveSession(key,[...history,{role:"user",content:message},{role:"assistant",content:reply}].slice(-MAX_HISTORY));
   },
   phoneNumberId:WA_PHONE_ID
  });
