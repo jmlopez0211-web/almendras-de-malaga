@@ -198,6 +198,10 @@ function setPhaseBCors(req,res) {
  if(origin&&origin!==SITE_ORIGIN&&origin!=="http://localhost:8080"&&origin!=="http://127.0.0.1:8080"){
   send(res,403,{error:"Origen no permitido"});return false;
  }
+ const url=new URL(req.url,"http://localhost");
+ if(req.method==="POST"&&url.pathname.startsWith("/api/")&&!origin){
+  send(res,403,{error:"Se requiere un origen de navegador permitido"});return false;
+ }
  res.setHeader("Access-Control-Allow-Origin",origin||SITE_ORIGIN);
  res.setHeader("Access-Control-Allow-Credentials","true");
  res.setHeader("Vary","Origin");
