@@ -70,6 +70,29 @@ test("el webhook verifica HMAC, persiste antes de ACK y sigue aislado del provee
     assert.equal(persistCalled, true);
     assert.equal(workerCalled, true);
     assert.equal(catalogLoads, 0);
+
+    const anonymousList = await fetch(base + "/api/orders");
+    assert.equal(anonymousList.status, 401, "Un visitante sin cookie no puede consultar pedidos");
+
+    const anonymousCreate = await fetch(base + "/api/orders", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "origin": "https://jmlopez0211-web.github.io"
+      },
+      body: JSON.stringify({
+        customerId: "00000000-0000-4000-8000-000000000001",
+        items: [{ productId: "almendra-cruda-con-piel", quantity: 1, weightGramsPerUnit: 250 }]
+      })
+    });
+    assert.equal(anonymousCreate.status, 401, "El backend debe exigir una sesión autenticada antes de leer el cuerpo del pedido");
+
+    const missingOrigin = await fetch(base + "/api/orders", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ items: [] })
+    });
+    assert.equal(missingOrigin.status, 403, "Las escrituras web deben incluir un origen permitido");
   } finally {
     await new Promise(resolve => server.close(resolve));
     for (const [key, value] of Object.entries(previous)) {
