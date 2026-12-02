@@ -84,14 +84,13 @@ URL habitual: `https://almendras-staging-web.onrender.com`. Utilizar la URL real
 
 ## 5. Worker periódico de staging sin coste de Render
 
-Para respetar el presupuesto cero, no crear un Cron Job de Render: ese tipo de servicio puede generar un cargo mensual. La rama incorpora `.github/workflows/phase-b-staging-worker.yml`, que ejecuta el worker cada cinco minutos mediante GitHub Actions en este repositorio público.
+Para respetar el presupuesto cero, no crear un Cron Job de Render: ese tipo de servicio puede generar un cargo mensual. La rama incorpora `.github/workflows/phase-b-staging-worker.yml` como definición preparada, pero **no se activa mientras permanezca solo en `feature/entrega-1.2-postgresql`**. GitHub exige que los workflows de `schedule` y `workflow_dispatch` existan en la rama predeterminada. Como `main` está protegida y no se autoriza modificarla ni fusionar esta rama, el worker periódico queda pendiente de una decisión posterior. No se debe interpretar el archivo como un job ya programado.
 
 1. Abrir GitHub desde Chrome Android y entrar en el repositorio `jmlopez0211-web/almendras-de-malaga`.
 2. Ir a **Settings → Secrets and variables → Actions → New repository secret**.
 3. Crear `STAGING_API_INTERNAL_URL` con la URL HTTPS pública exacta del API de staging: `https://almendras-staging-api.onrender.com`. Aunque el nombre histórico del parámetro diga INTERNAL, para GitHub Actions se usa la URL HTTPS pública del servicio; nunca una URL de producción.
 4. Crear `PHASE_B_WORKER_TOKEN` con el mismo secreto aleatorio que está configurado en el API staging.
-5. Abrir **Actions → Fase B — worker periódico de staging sin coste adicional** y ejecutar **Run workflow** para la primera comprobación. Después se ejecutará automáticamente cada cinco minutos.
-6. Confirmar que el job termina en SUCCESS. El log solo muestra recuentos de eventos procesados, no el token.
+5. No fusionar el workflow en `main` para activarlo sin una autorización separada. Si más adelante se autoriza integrarlo en la rama predeterminada, ejecutar **Run workflow** y comprobar que el job termina en SUCCESS. El log solo muestra recuentos de eventos procesados, no el token.
 
 El workflow llama a `POST /internal/workers/phase-b` con `Authorization: Bearer`. No necesita conexión a PostgreSQL ni permisos de escritura del repositorio. Si falta cualquiera de los dos secretos, el job queda omitido en lugar de fallar.
 
