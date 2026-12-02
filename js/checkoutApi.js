@@ -141,5 +141,8 @@ export function createCheckoutApi({
 
 if (typeof window !== "undefined") {
   const apiUrl = window.ALMENDRAS_ASSISTANT_API || "";
-  if (apiUrl) {\n    window.almendrasCheckoutApi = createCheckoutApi({ apiBase: apiUrl });\n    window.dispatchEvent(new Event("almendras:checkout-api-ready"));\n  }
+  if (apiUrl) {
+    window.almendrasCheckoutApi = createCheckoutApi({ apiBase: apiUrl });
+    window.dispatchEvent(new Event("almendras:checkout-api-ready"));
+  }
 }
