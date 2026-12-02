@@ -82,15 +82,18 @@ La API usa `almendras_api_catalog` en `DATABASE_URL` y `almendras_api_orders` en
 
 URL habitual: `https://almendras-staging-web.onrender.com`. Utilizar la URL real asignada por Render.
 
-## 5. Crear Cron Job de staging
+## 5. Worker periódico de staging sin coste de Render
 
-1. Crear un Cron Job llamado `almendras-staging-worker`, misma región y repositorio/rama de staging.
-2. Build command: `npm install --no-audit --no-fund`.
-3. Command: `npm run staging:worker:once`.
-4. Schedule: `*/1 * * * *` (cada minuto).
-5. Añadir `APP_ENV=staging`, `STAGING_API_INTERNAL_URL`: copiar el **Internal URL** del Web Service API desde su menú **Connect → Internal**, usando exactamente el hostname con sufijo y el puerto que muestra Render (no inventar `service-name:10000`) y el mismo `PHASE_B_WORKER_TOKEN` exclusivo de staging.
+Para respetar el presupuesto cero, no crear un Cron Job de Render: ese tipo de servicio puede generar un cargo mensual. La rama incorpora `.github/workflows/phase-b-staging-worker.yml`, que ejecuta el worker cada cinco minutos mediante GitHub Actions en este repositorio público.
 
-El worker solo llama a `POST /internal/workers/phase-b`. El hostname interno de Render tiene el formato que aparece en Connect (servicio + sufijo + puerto) y debe ser de la misma región. El Cron Job no expone un puerto público ni recibe credenciales de base de datos. Render programa los Cron Jobs en UTC y garantiza una sola ejecución simultánea del mismo job; su coste tiene un mínimo mensual por servicio, así que debe revisarse antes de crearlo.
+1. Abrir GitHub desde Chrome Android y entrar en el repositorio `jmlopez0211-web/almendras-de-malaga`.
+2. Ir a **Settings → Secrets and variables → Actions → New repository secret**.
+3. Crear `STAGING_API_INTERNAL_URL` con la URL HTTPS pública exacta del API de staging: `https://almendras-staging-api.onrender.com`. Aunque el nombre histórico del parámetro diga INTERNAL, para GitHub Actions se usa la URL HTTPS pública del servicio; nunca una URL de producción.
+4. Crear `PHASE_B_WORKER_TOKEN` con el mismo secreto aleatorio que está configurado en el API staging.
+5. Abrir **Actions → Fase B — worker periódico de staging sin coste adicional** y ejecutar **Run workflow** para la primera comprobación. Después se ejecutará automáticamente cada cinco minutos.
+6. Confirmar que el job termina en SUCCESS. El log solo muestra recuentos de eventos procesados, no el token.
+
+El workflow llama a `POST /internal/workers/phase-b` con `Authorization: Bearer`. No necesita conexión a PostgreSQL ni permisos de escritura del repositorio. Si falta cualquiera de los dos secretos, el job queda omitido en lugar de fallar.
 
 ## 6. Configurar Meta Developers sin número comercial
 
