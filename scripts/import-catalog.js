@@ -19,6 +19,10 @@ const expectedDatabase = valueAfter("--expect-database");
 const reportPath = valueAfter("--report");
 
 async function main() {
+  if (process.env.STAGING_DIAGNOSTICS_ONLY === "true") {
+    console.log("STAGING_DIAGNOSTICS_ONLY=true: se omite la importación del catálogo.");
+    return;
+  }
   const source = await readFile(resolve(root, "data/catalog.js"), "utf8");
   const products = parseCatalogSource(source);
   const rows = buildCatalogRows(products);
