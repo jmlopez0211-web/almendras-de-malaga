@@ -524,3 +524,16 @@ body:has(#cartModal[aria-hidden=false]) .chat-fab,body:has(#cartModal[aria-hidde
 .almendras-page .btn.light{background:#eadbb9;color:#243b2e}
 .almendras-page a:focus-visible{outline:3px solid #b77a35;outline-offset:4px}
 @media(max-width:640px){.catalog-seo-intro{padding:20px}.almendras-page{margin:14px;padding:20px;border-radius:18px}.almendras-page h1{font-size:2rem}.almendras-page .btn{width:100%;box-sizing:border-box;margin:8px 0}}
+
+/* Fase C — checkout móvil autenticado de staging */
+.web-checkout-panel{margin:1rem 0;padding:1rem;border:1px solid #d5ddd7;border-radius:14px;background:#f8faf8;display:grid;gap:.7rem}
+.web-checkout-panel[hidden]{display:none}
+.web-checkout-panel h4{margin:0;font-size:1.05rem}
+.web-checkout-panel label{font-weight:600;display:block;margin-top:.25rem}
+.web-checkout-panel input{display:block;width:100%;min-height:46px;margin-top:.35rem;padding:.7rem;border:1px solid #aeb9b1;border-radius:9px;font:inherit;background:#fff}
+.web-checkout-panel .btn{width:100%;min-height:46px;touch-action:manipulation}
+.web-checkout-panel button:disabled{opacity:.55;cursor:not-allowed}
+.checkout-status{min-height:1.5em;margin:.2rem 0;font-size:.92rem;line-height:1.4}
+.checkout-status.error{color:#9b2424}
+body[data-app-env="staging"] a[aria-disabled="true"]{pointer-events:none}
+@media(max-width:600px){.web-checkout-panel{padding:.85rem;margin:.75rem 0}.web-checkout-panel input{font-size:16px}}
