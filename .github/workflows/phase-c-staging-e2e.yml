@@ -34,6 +34,7 @@ jobs:
     env:
       APP_ENV: staging
       NODE_ENV: production
+      CATALOG_SOURCE: postgres
       ALLOWED_ORIGINS: https://almendras-staging-web.onrender.com,https://jmlopez0211-web.github.io
       STAGING_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/almendras_test
       STAGING_DATABASE_HOST_ALLOWLIST: 127.0.0.1
@@ -54,16 +55,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: npm
 
       - name: Install backend dependencies
         run: npm install --no-audit --no-fund --ignore-scripts
 
       - name: Check JavaScript syntax
         run: npm run check
-
-      - name: Test staging safety guards and frontend adapters
-        run: npm run test:phase-c
 
       - name: Apply migrations in disposable PostgreSQL
         run: npm run staging:migrate
@@ -73,6 +70,9 @@ jobs:
 
       - name: Import and compare the 151-product catalogue
         run: npm run staging:catalog:import
+
+      - name: Run Phase C contract, mobile and delivery reconciliation tests
+        run: npm run test:phase-c
 
       - name: Run Phase B database integration tests
         run: npm run test:phase-b
