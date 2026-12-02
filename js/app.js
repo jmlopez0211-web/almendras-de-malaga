@@ -439,3 +439,118 @@ document.querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>{
 });
 try{const savedLanguage=localStorage.getItem('almendrasLanguage');if(savedLanguage&&savedLanguage!=='es')document.querySelector('[data-lang="'+savedLanguage+'"]')?.click()}catch(e){}
 
+
+
+(function setupStagingCheckout(){
+ const isStaging=window.ALMENDRAS_APP_ENV==="staging";
+ const panel=document.getElementById("webCheckoutPanel");
+ const status=document.getElementById("checkoutStatus");
+ if(!panel)return;
+
+ function showStatus(message,isError=false){
+  if(status){status.textContent=message;status.classList.toggle("error",isError)}
+ }
+ function disableCommercialActions(){
+  document.querySelectorAll('a[href^="tel:"],a[href*="wa.me/"],a[href*="api.whatsapp.com/"]').forEach(link=>{
+   link.removeAttribute("href");
+   link.setAttribute("aria-disabled","true");
+   link.hidden=true;
+  });
+  document.getElementById("sendCartWhatsApp666")?.setAttribute("hidden","");
+  document.getElementById("sendCartWhatsApp666")?.setAttribute("disabled","");
+  document.getElementById("clearCart")?.removeAttribute("hidden");
+  document.querySelector(".order-fields")?.setAttribute("hidden","");
+  document.querySelector(".cart-contact-actions a")?.setAttribute("hidden","");
+ }
+ if(!isStaging){
+  panel.hidden=true;
+  return;
+ }
+ disableCommercialActions();
+ panel.hidden=false;
+ document.addEventListener("click",event=>{
+  const target=event.target?.closest?.('a[href^="tel:"],a[href*="wa.me/"],a[href*="api.whatsapp.com/"]');
+  if(target){event.preventDefault();event.stopImmediatePropagation()}
+ },true);
+ const observer=new MutationObserver(records=>{
+  for(const record of records)for(const node of record.addedNodes){
+   if(node.nodeType!==1)continue;
+   if(node.matches?.('a[href^="tel:"],a[href*="wa.me/"],a[href*="api.whatsapp.com/"]')){
+    node.removeAttribute("href");node.hidden=true;node.setAttribute("aria-disabled","true");
+   }
+   node.querySelectorAll?.('a[href^="tel:"],a[href*="wa.me/"],a[href*="api.whatsapp.com/"]').forEach(link=>{
+    link.removeAttribute("href");link.hidden=true;link.setAttribute("aria-disabled","true");
+   });
+  }
+ });
+ observer.observe(document.documentElement,{childList:true,subtree:true});
+
+ const api=window.almendrasCheckoutApi;
+ const phoneInput=document.getElementById("checkoutPhone");
+ const codeInput=document.getElementById("checkoutOtpCode");
+ const otpStep=document.getElementById("checkoutOtpStep");
+ const requestButton=document.getElementById("checkoutRequestOtp");
+ const verifyButton=document.getElementById("checkoutVerifyOtp");
+ const submitButton=document.getElementById("checkoutSubmitOrder");
+ let challengeId=null;
+ let verified=false;
+ let busy=false;
+ if(!api){
+  showStatus("El checkout de staging no está configurado.",true);
+  requestButton.disabled=true;
+  return;
+ }
+ async function runButton(button,fn){
+  if(busy)return;
+  busy=true;
+  if(button)button.disabled=true;
+  try{await fn()}
+  catch(error){
+   if(error?.status===401)verified=false;
+   showStatus(error.message||"No se pudo completar la operación. Conservamos el carrito.",true);
+  }
+  finally{
+   busy=false;
+   if(button)button.disabled=false;
+   if(submitButton)submitButton.disabled=!verified||!Array.isArray(window.storeAssistantTools?.readCart?.())||window.storeAssistantTools.readCart().length===0;
+  }
+ }
+ requestButton?.addEventListener("click",()=>runButton(requestButton,async()=>{
+  challengeId=null;verified=false;submitButton.disabled=true;
+  const phone=phoneInput.value.trim();
+  const result=await api.challenge(phone);
+  challengeId=result.challengeId;
+  otpStep.hidden=false;
+  codeInput.value="";
+  codeInput.focus();
+  showStatus("Código solicitado. Comprueba el WhatsApp del número de prueba autorizado.");
+ }));
+ verifyButton?.addEventListener("click",()=>runButton(verifyButton,async()=>{
+  if(!challengeId)throw new Error("Solicita primero un código de verificación.");
+  await api.verify({challengeId,phone:phoneInput.value.trim(),code:codeInput.value.trim()});
+  const session=await api.session();
+  if(session.authenticated!==true)throw new Error("El servidor no ha confirmado la sesión autenticada.");
+  verified=true;
+  submitButton.disabled=false;
+  showStatus("Teléfono verificado. Ya puedes registrar la solicitud.");
+ }));
+ submitButton?.addEventListener("click",()=>runButton(submitButton,async()=>{
+  if(!verified)throw new Error("Verifica primero tu teléfono.");
+  const store=window.storeAssistantTools;
+  const cart=store?.readCart?.()||[];
+  if(!cart.length)throw new Error("El carrito está vacío.");
+  const items=cart.map(item=>({
+   productId:String(item.id),
+   quantity:Number(item.quantity),
+   weightGramsPerUnit:Number(item.grams)
+  }));
+  const customerNote=document.getElementById("cartNotes")?.value.trim()||"";
+  const result=await api.createOrder({items,customerNote});
+  store.clearCart();
+  const liveCart=window.document.getElementById("cartItems");
+  if(liveCart)liveCart.textContent="Solicitud registrada.";
+  verified=false;challengeId=null;otpStep.hidden=true;submitButton.disabled=true;
+  showStatus("Solicitud registrada: "+result.orderId+". Pendiente de confirmación comercial. No se ha realizado ningún pago.");
+ }));
+ if(submitButton)submitButton.disabled=true;
+})();
