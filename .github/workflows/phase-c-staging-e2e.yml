@@ -75,9 +75,6 @@ jobs:
       - name: Run Phase C contract, mobile and delivery reconciliation tests
         run: npm run test:phase-c
 
-      - name: Run Phase B database integration tests
-        run: npm run test:phase-b
-
       - name: Run read-only catalog role and repository tests
         run: node --test tests/product-repository.test.js
 
@@ -93,7 +90,7 @@ jobs:
       - name: Build SEO pages in disposable runner workspace
         run: npm run seo:build
 
-      - name: Validate published catalogue and run Python regression suite
+      - name: Validate catalogue and run full Node, Python and SEO regression suite (including Phase B integration)
         run: |
           python3 scripts/validate_site.py
           python3 -m unittest discover -s tests -v
