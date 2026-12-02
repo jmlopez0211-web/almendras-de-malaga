@@ -515,6 +515,7 @@ function setupStagingCheckout() {
  stagingCheckoutInitialized=true;
 
  const phoneInput=document.getElementById("checkoutPhone");
+ const consentInput=document.getElementById("checkoutConsent");
  const codeInput=document.getElementById("checkoutOtpCode");
  const otpStep=document.getElementById("checkoutOtpStep");
  const requestButton=document.getElementById("checkoutRequestOtp");
@@ -540,8 +541,9 @@ function setupStagingCheckout() {
  }
  requestButton?.addEventListener("click",()=>runButton(requestButton,async()=>{
   challengeId=null;verified=false;submitButton.disabled=true;
+  if(consentInput?.checked!==true)throw new Error("Debes aceptar recibir el código por WhatsApp antes de solicitarlo.");
   const phone=phoneInput.value.trim();
-  const result=await api.challenge(phone);
+  const result=await api.challenge(phone,{consent:true});
   challengeId=result.challengeId;
   otpStep.hidden=false;
   codeInput.value="";
