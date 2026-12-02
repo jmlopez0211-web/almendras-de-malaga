@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check db/orderPool.js && node --check db/orderRepository.js && node --check services/customerIdentityService.js && node --check services/orderService.js && node --check services/outboxService.js && node --check services/whatsappWebhookService.js && node --check services/whatsappQueueProcessor.js && node --check tests/phase-b-integration.test.js",
+    "check": "node --check server.js && node --check db/orderPool.js && node --check db/orderRepository.js && node --check services/customerIdentityService.js && node --check services/orderService.js && node --check services/outboxService.js && node --check services/whatsappWebhookService.js && node --check services/whatsappQueueProcessor.js && node --check tests/phase-b-integration.test.js && node --check scripts/staging-safety.js && node --check scripts/run-staging-migrations.js && node --check scripts/provision-staging-roles.js && node --check scripts/trigger-phase-b-worker.js && node --check js/checkoutApi.js && node --check tests/staging-migration-guard.test.js && node --check tests/checkoutApi.test.js && node --check tests/whatsapp-delivery-reconciliation.test.js",
     "test": "node --test tests/*.test.js && node scripts/seo-check.js",
     "seo:check": "node scripts/seo-check.js",
     "seo:live": "node scripts/live-url-check.js",
@@ -17,7 +17,12 @@
     "test:product-repository": "node --test tests/product-repository.test.js",
     "test:db-equivalence": "node --test tests/db-equivalence.test.js",
     "test:server-integration": "node --test tests/server-web-catalog.test.js tests/server-catalog-failure.test.js tests/server-whatsapp-isolation.test.js",
-    "test:phase-b": "node --test tests/phase-b-integration.test.js"
+    "test:phase-b": "node --test tests/phase-b-integration.test.js",
+    "staging:migrate": "node scripts/run-staging-migrations.js",
+    "staging:roles": "node scripts/provision-staging-roles.js",
+    "staging:catalog:import": "node scripts/import-catalog.js --apply --staging --expect-database almendras_test",
+    "staging:worker:once": "node scripts/trigger-phase-b-worker.js",
+    "test:phase-c": "node --test tests/staging-migration-guard.test.js tests/checkoutApi.test.js tests/whatsapp-delivery-reconciliation.test.js tests/phase-c-staging-smoke.test.js tests/phase-c-staging-e2e.test.js"
   },
   "engines": {
     "node": ">=20"
