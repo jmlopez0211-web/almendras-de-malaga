@@ -40,6 +40,8 @@ jobs:
       STAGING_DATABASE_HOST_ALLOWLIST: 127.0.0.1
       STAGING_ORDER_WRITER_PASSWORD: ci-only-staging-writer-password-0123456789-abcdefgh
       STAGING_CATALOG_READER_PASSWORD: ci-only-staging-reader-password-0123456789-abcdefgh
+      STAGING_API_CATALOG_PASSWORD: ci-only-staging-api-catalog-password-0123456789-abcdefgh
+      STAGING_API_ORDER_PASSWORD: ci-only-staging-api-order-password-0123456789-abcdefgh
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/almendras_test
       APP_DATABASE_URL: postgresql://almendras_app_test:ci-only-staging-reader-password-0123456789-abcdefgh@127.0.0.1:5432/almendras_test
       APP_DATABASE_RO_URL: postgresql://almendras_app_ro:ci-only-staging-reader-password-0123456789-abcdefgh@127.0.0.1:5432/almendras_test
