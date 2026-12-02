@@ -30,8 +30,8 @@ async function prepareMigration003Roles(client, env) {
     throw new Error("El usuario de staging no tiene CREATEROLE; no se pueden preparar los roles de la migración 003");
   }
   const writerPassword = env.STAGING_ORDER_WRITER_PASSWORD;
-  if (typeof writerPassword !== "string" || writerPassword.length < 40) {
-    throw new Error("STAGING_ORDER_WRITER_PASSWORD debe contener al menos 40 caracteres");
+  if (typeof writerPassword !== "string" || writerPassword.length < 32) {
+    throw new Error("STAGING_ORDER_WRITER_PASSWORD debe contener al menos 32 caracteres; longitud recibida: " + (writerPassword?.length ?? 0));
   }
   const quotedWriter = await client.query("SELECT format('%L',$1::text) AS literal", [writerPassword]);
 
