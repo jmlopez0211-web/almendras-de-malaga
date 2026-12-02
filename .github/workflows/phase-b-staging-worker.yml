@@ -14,7 +14,6 @@ concurrency:
 
 jobs:
   run-staging-worker:
-    if: ${{ secrets.STAGING_API_INTERNAL_URL != '' && secrets.PHASE_B_WORKER_TOKEN != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     env:
@@ -31,4 +30,5 @@ jobs:
         with:
           node-version: "22"
       - name: Trigger idempotent Phase B worker
+        if: ${{ env.STAGING_API_INTERNAL_URL != '' && env.PHASE_B_WORKER_TOKEN != '' }}
         run: node scripts/trigger-phase-b-worker.js
