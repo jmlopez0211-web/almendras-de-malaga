@@ -496,8 +496,7 @@ try{const savedLanguage=localStorage.getItem('almendrasLanguage');if(savedLangua
  let verified=false;
  let busy=false;
  if(!api){
-  showStatus("El checkout de staging no está configurado.",true);
-  requestButton.disabled=true;
+  window.addEventListener("almendras:checkout-api-ready",setupStagingCheckout,{once:true});
   return;
  }
  async function runButton(button,fn){
