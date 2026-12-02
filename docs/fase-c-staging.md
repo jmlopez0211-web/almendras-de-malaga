@@ -32,7 +32,6 @@ La contraseña y la URL de PostgreSQL son secretos. Deben guardarse únicamente 
 | `APP_ENV` | `staging` |
 | `NODE_ENV` | `production` |
 | `ALLOWED_ORIGINS` | `https://almendras-staging-web.onrender.com` |
-| `STAGING_DATABASE_URL` | URL interna de PostgreSQL staging (solo para procesos administrativos; no añadir al Web Service API) |
 | `STAGING_DATABASE_HOST_ALLOWLIST` | hostname interno exacto (solo en el ejecutor de migraciones/importación) |
 | `DATABASE_URL` | conexión del usuario `almendras_app_test`, lector de catálogo sin permisos de escritura |
 | `ORDER_DATABASE_URL` | conexión de `almendras_order_writer` en la base staging |
@@ -44,13 +43,13 @@ La contraseña y la URL de PostgreSQL son secretos. Deben guardarse únicamente 
 | `WHATSAPP_APP_SECRET` | App Secret de la aplicación Meta de staging |
 | `WHATSAPP_API_VERSION` | versión Graph API vigente aprobada para la app de prueba |
 
-No añadir `STAGING_DATABASE_URL` ni credenciales DDL al proceso Node de ejecución. Guardarlas únicamente en el recurso temporal que ejecuta migraciones, roles o importación.
+No añadir `STAGING_DATABASE_URL` ni credenciales DDL al Web Service API ni al Cron Worker. Guardarlas únicamente en el proceso temporal de migraciones/importación/roles.
 
 Render asignará la URL pública final del backend; el nombre habitual será `https://almendras-staging-api.onrender.com`. Confirmar la URL real en el Dashboard y compararla con el hostname que referencia `assistant-config.js`.
 
 ## 3. Ejecutar migraciones y carga del catálogo en staging
 
-La primera ejecución debe realizarse desde un servicio temporal/proceso one-off de Render conectado por red privada a la nueva base. No se ejecuta en el Web Service de producción.
+La primera ejecución debe realizarse desde un servicio temporal/proceso one-off de Render conectado por red privada a la nueva base. No se ejecuta en el Web Service de producción. En ese proceso estarán `STAGING_DATABASE_URL`, `STAGING_DATABASE_HOST_ALLOWLIST`, `STAGING_ORDER_WRITER_PASSWORD` y `STAGING_CATALOG_READER_PASSWORD`; el Web Service API y el Cron Worker no recibirán la URL administrativa.
 
 Variables necesarias en ese proceso temporal:
 
