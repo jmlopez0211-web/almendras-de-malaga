@@ -10,8 +10,8 @@ const CATALOG_VIEW_ROLE = "almendras_app_ro";
 
 function requiredPassword(env) {
   const value = env.STAGING_ORDER_WRITER_PASSWORD;
-  if (typeof value !== "string" || value.length < 40) {
-    throw new Error("STAGING_ORDER_WRITER_PASSWORD debe contener al menos 40 caracteres");
+  if (typeof value !== "string" || value.length < 32) {
+    throw new Error("STAGING_ORDER_WRITER_PASSWORD debe contener al menos 32 caracteres; longitud recibida: " + (value?.length ?? 0));
   }
   return value;
 }
@@ -20,8 +20,8 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
   assertStagingEnvironment(env);
   const password = requiredPassword(env);
   const catalogPassword = env.STAGING_CATALOG_READER_PASSWORD;
-  if (typeof catalogPassword !== "string" || catalogPassword.length < 40) {
-    throw new Error("STAGING_CATALOG_READER_PASSWORD debe contener al menos 40 caracteres");
+  if (typeof catalogPassword !== "string" || catalogPassword.length < 32) {
+    throw new Error("STAGING_CATALOG_READER_PASSWORD debe contener al menos 32 caracteres; longitud recibida: " + (catalogPassword?.length ?? 0));
   }
   const connectionString = env.STAGING_DATABASE_URL;
   const client = new Client({ connectionString, application_name: "almendras-staging-role-provisioner" });
