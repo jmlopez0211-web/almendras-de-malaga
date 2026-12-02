@@ -375,14 +375,27 @@ async function processWhatsApp(payload){
  }
 }
 
-async function checkDatabaseReadiness(poolFactory, expectedDatabase) {
+async function checkDatabaseReadiness(poolFactory, expectedDatabase, kind) {
  const pool=poolFactory();
  const client=await pool.connect();
  try {
   const result=await client.query("SELECT current_database() AS database_name, current_setting('server_version_num')::int AS server_version_num");
   const database=result.rows[0].database_name;
   if(expectedDatabase&&database!==expectedDatabase)throw new Error("database_mismatch");
-  return {ok:true,database,postgresMajor:Math.floor(Number(result.rows[0].server_version_num)/10000)};
+  const details={ok:true,postgresMajor:Math.floor(Number(result.rows[0].server_version_num)/10000)};
+  if(expectedDatabase){
+   const schema=await client.query(
+    "SELECT to_regclass('public.orders') IS NOT NULL AS orders_table,"+
+    "to_regclass('public.notification_outbox') IS NOT NULL AS outbox_table"
+   );
+   if(!schema.rows[0].orders_table||!schema.rows[0].outbox_table)throw new Error("staging_schema_not_ready");
+   if(kind==="catalog"&&resolveCatalogSource()==="postgres"){
+    const snapshot=await client.query("SELECT count(*)::int AS product_count FROM public.assistant_catalog_snapshot");
+    if(snapshot.rows[0].product_count!==151)throw new Error("staging_catalog_not_ready");
+    details.catalogProducts=snapshot.rows[0].product_count;
+   }
+  }
+  return details;
  } finally { client.release(); }
 }
 async function handleReadiness(res,deps={}) {
@@ -390,8 +403,8 @@ async function handleReadiness(res,deps={}) {
  const catalogFactory=deps.poolFactory||getPool;
  const orderFactory=deps.orderPoolFactory||deps.poolFactory||getOrderPool;
  const [catalog,orders]=await Promise.allSettled([
-  checkDatabaseReadiness(catalogFactory,expected),
-  checkDatabaseReadiness(orderFactory,expected)
+  checkDatabaseReadiness(catalogFactory,expected,"catalog"),
+  checkDatabaseReadiness(orderFactory,expected,"orders")
  ]);
  const checks={
   api:true,
@@ -404,8 +417,8 @@ async function handleReadiness(res,deps={}) {
   environment:APP_ENV,
   checks,
   databases: {
-   catalog:catalog.status==="fulfilled"?{database:catalog.value.database,postgresMajor:catalog.value.postgresMajor}:null,
-   orders:orders.status==="fulfilled"?{database:orders.value.database,postgresMajor:orders.value.postgresMajor}:null
+   catalog:catalog.status==="fulfilled"?{postgresMajor:catalog.value.postgresMajor,catalogProducts:catalog.value.catalogProducts??null}:null,
+   orders:orders.status==="fulfilled"?{postgresMajor:orders.value.postgresMajor,orderSchemaReady:true}:null
   }
  });
 }
