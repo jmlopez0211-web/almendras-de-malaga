@@ -63,7 +63,7 @@ La primera ejecución se hace con un **Cron Job temporal** de Render, en la mism
 | `STAGING_DATABASE_URL` | Internal Database URL exclusiva de staging |
 | `STAGING_DATABASE_HOST_ALLOWLIST` | Solo el hostname de esa URL, sin puerto ni comodines |
 | `STAGING_ORDER_WRITER_PASSWORD` | Contraseña generada de al menos 40 caracteres |
-| `STAGING_CATALOG_READER_PASSWORD` | Otra contraseña generada de al menos 40 caracteres |
+| `STAGING_CATALOG_READER_PASSWORD` | Contraseña generada de al menos 40 caracteres para el lector de catálogo |\n| `STAGING_API_CATALOG_PASSWORD` | Contraseña independiente de al menos 32 caracteres para `almendras_api_catalog` |\n| `STAGING_API_ORDER_PASSWORD` | Contraseña independiente de al menos 32 caracteres para `almendras_api_orders` |
 
 6. Abrir la pestaña **Runs** del Cron Job y pulsar **Trigger Run**. Revisar los logs hasta confirmar que los cinco pasos de migración, roles e importación terminan correctamente.
 7. Si la ejecución termina en `failed` o `applying`, no repetirla automáticamente: revisar primero la tabla `staging_migration_audit` y el estado de PostgreSQL.
@@ -71,7 +71,7 @@ La primera ejecución se hace con un **Cron Job temporal** de Render, en la mism
 
 El ejecutor comprueba `APP_ENV=staging`, `STAGING_DATABASE_URL`, el host autorizado y `current_database() = almendras_test`. Si algo no coincide, aborta. Ejecuta 001–005 en orden y registra huella SHA-256 y estado.
 
-La API usa `almendras_app_test` en `DATABASE_URL` y `almendras_order_writer` en `ORDER_DATABASE_URL`. El rol histórico `almendras_app_ro` se reserva a la prueba de equivalencia del snapshot y no se usa como conexión del backend. No copiar los permisos administrativos del usuario migrador al backend.
+La API usa `almendras_api_catalog` en `DATABASE_URL` y `almendras_api_orders` en `ORDER_DATABASE_URL`. Son logins separados que heredan permisos mínimos de `almendras_app_test` y `almendras_order_writer`, respectivamente, sin permiso para ejecutar `SET ROLE`. El rol histórico `almendras_app_ro` se reserva a la prueba de equivalencia del snapshot y no se usa como conexión del backend. No copiar los permisos administrativos del usuario migrador al backend. Las dos contraseñas API se generan y guardan como secretos en el proceso temporal de migraciones; al crear el API, sus URL internas se forman con el hostname exacto de la Internal Database URL y los usuarios API. No añadir `STAGING_DATABASE_URL`, `STAGING_ORDER_WRITER_PASSWORD` ni `STAGING_CATALOG_READER_PASSWORD` al API ni al worker.
 
 ## 4. Crear frontend staging
 
