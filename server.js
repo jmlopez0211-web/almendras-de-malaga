@@ -447,17 +447,8 @@ async function handleRequest(req,res,deps={}){
    const persisted=await persistWebhook(webhookPool,payload);
    const persistStatuses=deps.persistWhatsAppStatuses||persistWhatsAppStatuses;
    const statuses=await persistStatuses(webhookPool,payload);
-   const acknowledgement={
-    received:true,
-    persisted:persisted.filter(item=>item.inserted).length,
-    duplicates:persisted.filter(item=>!item.inserted).length
-   };
-   if(statuses.length){
-    acknowledgement.statusesPersisted=statuses.filter(item=>item.inserted).length;
-    acknowledgement.statusesDuplicates=statuses.filter(item=>!item.inserted).length;
-    acknowledgement.statusesMatched=statuses.filter(item=>item.matched).length;
-   }
-   send(res,200,acknowledgement);
+   // Keep the public webhook acknowledgement stable; delivery telemetry is persisted in PostgreSQL.
+   send(res,200,{received:true});
    // The database event is committed before HTTP 200; post-ack work is retriable.
    const worker=deps.phaseBWorker || runPhaseBWorker;
    queueMicrotask(()=>worker(deps).catch(error=>console.error("WhatsApp durable worker:",error.message)));
