@@ -11,11 +11,11 @@ El frontend de esta rama contiene una dirección de API de staging y una marca d
 Desde Chrome en Android:
 
 1. Abrir el Dashboard de Render y entrar en el workspace correcto.
-2. Crear un entorno/proyecto independiente llamado `almendras-staging` (o la separación equivalente disponible en la cuenta). No introducir recursos de producción en él.
-3. Crear una base PostgreSQL nueva llamada `almendras-staging-db`, en la misma región que los servicios web y worker.
-4. Mantener la base privada. No habilitar acceso público para GitHub Actions ni para el teléfono.
-5. Conservar su Internal Database URL para los servicios de Render. La base de datos lógica debe ser `almendras_test`; si el proveedor genera otro nombre, crear/configurar explícitamente esa base antes de ejecutar migraciones.
-6. Copiar el hostname interno exacto, sin copiar contraseñas a chats ni documentos.
+2. Crear un proyecto separado llamado `almendras-staging` y trabajar únicamente en su entorno de staging. No mover recursos de producción a este proyecto. Si la cuenta permite bloquear conexiones entre entornos, activar ese bloqueo para staging.
+3. Crear una base PostgreSQL nueva llamada `almendras-staging-db`, en la misma región que los servicios web y worker. Seleccionar PostgreSQL 16 y establecer el campo **Database** como `almendras_test` durante la creación; Render no permite cambiar el nombre lógico después.
+4. En la página de la base, abrir **Info / Networking / Access Control** y retirar la regla pública `0.0.0.0/0` para deshabilitar conexiones externas. Los servicios Render de la misma región seguirán usando la conexión interna privada.
+5. En **Connect**, copiar la **Internal Database URL**. No usar la External URL ni habilitar acceso desde la IP del móvil o desde GitHub Actions.
+6. Guardar la URL y el hostname interno exacto solo en los secretos del proceso temporal de migraciones. No copiarlos a chats ni documentos.
 
 La contraseña y la URL de PostgreSQL son secretos. Deben guardarse únicamente en Environment Variables / Secret Files del servicio correspondiente.
 
@@ -24,7 +24,7 @@ La contraseña y la URL de PostgreSQL son secretos. Deben guardarse únicamente 
 1. Crear un Web Service llamado `almendras-staging-api`.
 2. Seleccionar el repositorio `jmlopez0211-web/almendras-de-malaga` y la rama `feature/entrega-1.2-postgresql`.
 3. Runtime: Node. Build command: `npm install --no-audit --no-fund`. Start command: `npm start`.
-4. Configurar región igual a PostgreSQL.
+4. Configurar región igual a PostgreSQL y health check path `/health` (no `/health/ready` durante el despliegue inicial).
 5. Añadir estas variables (los valores sensibles se generan desde Render, no se escriben en el repositorio):
 
 | Variable | Valor |
@@ -49,26 +49,27 @@ Render asignará la URL pública final del backend; el nombre habitual será `ht
 
 ## 3. Ejecutar migraciones y carga del catálogo en staging
 
-La primera ejecución debe realizarse desde un servicio temporal/proceso one-off de Render conectado por red privada a la nueva base. No se ejecuta en el Web Service de producción. En ese proceso estarán `STAGING_DATABASE_URL`, `STAGING_DATABASE_HOST_ALLOWLIST`, `STAGING_ORDER_WRITER_PASSWORD` y `STAGING_CATALOG_READER_PASSWORD`; el Web Service API y el Cron Worker no recibirán la URL administrativa.
+La primera ejecución se hace con un **Cron Job temporal** de Render, en la misma región y red privada que PostgreSQL. No se ejecuta desde el API Web Service ni desde producción.
 
-Variables necesarias en ese proceso temporal:
+1. Crear un Cron Job temporal llamado `almendras-staging-migrator`, desde el mismo repositorio y rama.
+2. Build command: `npm install --no-audit --no-fund`.
+3. Command: `npm run staging:migrate && npm run staging:roles && npm run staging:catalog:import`.
+4. Schedule: `0 0 29 2 *` (el disparo habitual se hará manualmente; esta programación evita una repetición accidental próxima).
+5. Añadir a este Cron Job temporal las variables siguientes:
 
-- `APP_ENV=staging`
-- `STAGING_DATABASE_URL`: URL interna exclusiva de staging.
-- `STAGING_DATABASE_HOST_ALLOWLIST`: hostname interno exacto, sin comodines.
-- `STAGING_ORDER_WRITER_PASSWORD`: contraseña aleatoria de al menos 40 caracteres.
-- `STAGING_CATALOG_READER_PASSWORD`: contraseña distinta, aleatoria y de al menos 40 caracteres. Se provisiona para dos perfiles de solo lectura separados: `almendras_app_test` (lectura de catálogo operativo) y `almendras_app_ro` (solo lectura de la vista de equivalencia).
+| Variable | Valor |
+|---|---|
+| `APP_ENV` | `staging` |
+| `STAGING_DATABASE_URL` | Internal Database URL exclusiva de staging |
+| `STAGING_DATABASE_HOST_ALLOWLIST` | Solo el hostname de esa URL, sin puerto ni comodines |
+| `STAGING_ORDER_WRITER_PASSWORD` | Contraseña generada de al menos 40 caracteres |
+| `STAGING_CATALOG_READER_PASSWORD` | Otra contraseña generada de al menos 40 caracteres |
 
-Comandos, en este orden:
+6. Abrir la pestaña **Runs** del Cron Job y pulsar **Trigger Run**. Revisar los logs hasta confirmar que los cinco pasos de migración, roles e importación terminan correctamente.
+7. Si la ejecución termina en `failed` o `applying`, no repetirla automáticamente: revisar primero la tabla `staging_migration_audit` y el estado de PostgreSQL.
+8. Tras guardar el resultado correcto, eliminar el Cron Job temporal para retirar las credenciales DDL. No borrar la base ni los servicios persistentes de staging.
 
-```bash
-npm install --no-audit --no-fund
-npm run staging:migrate
-npm run staging:roles
-npm run staging:catalog:import
-```
-
-El ejecutor comprueba entorno, URL PostgreSQL, hostname autorizado y `current_database() = almendras_test`. Si alguno no coincide, aborta. Ejecuta 001–005 en orden y registra huella SHA-256/estado. Un estado `failed` o `applying` no se repite automáticamente: primero debe revisarse PostgreSQL y el registro de migraciones.
+El ejecutor comprueba `APP_ENV=staging`, `STAGING_DATABASE_URL`, el host autorizado y `current_database() = almendras_test`. Si algo no coincide, aborta. Ejecuta 001–005 en orden y registra huella SHA-256 y estado.
 
 La API usa `almendras_app_test` en `DATABASE_URL` y `almendras_order_writer` en `ORDER_DATABASE_URL`. El rol histórico `almendras_app_ro` se reserva a la prueba de equivalencia del snapshot y no se usa como conexión del backend. No copiar los permisos administrativos del usuario migrador al backend.
 
@@ -87,19 +88,23 @@ URL habitual: `https://almendras-staging-web.onrender.com`. Utilizar la URL real
 2. Build command: `npm install --no-audit --no-fund`.
 3. Command: `npm run staging:worker:once`.
 4. Schedule: `*/1 * * * *` (cada minuto).
-5. Añadir `APP_ENV=staging`, `STAGING_API_INTERNAL_URL=http://almendras-staging-api:10000` (usar el hostname/puerto privado reales) y el mismo `PHASE_B_WORKER_TOKEN` exclusivo de staging.
+5. Añadir `APP_ENV=staging`, `STAGING_API_INTERNAL_URL`: copiar el **Internal URL** del Web Service API desde su menú **Connect → Internal**, usando exactamente el hostname con sufijo y el puerto que muestra Render (no inventar `service-name:10000`) y el mismo `PHASE_B_WORKER_TOKEN` exclusivo de staging.
 
-El worker solo llama a `POST /internal/workers/phase-b`. No expone un puerto público ni recibe credenciales de base de datos.
+El worker solo llama a `POST /internal/workers/phase-b`. El hostname interno de Render tiene el formato que aparece en Connect (servicio + sufijo + puerto) y debe ser de la misma región. El Cron Job no expone un puerto público ni recibe credenciales de base de datos. Render programa los Cron Jobs en UTC y garantiza una sola ejecución simultánea del mismo job; su coste tiene un mínimo mensual por servicio, así que debe revisarse antes de crearlo.
 
 ## 6. Configurar Meta Developers sin número comercial
 
-1. Entrar en Meta for Developers desde el navegador Android y crear/seleccionar una aplicación de pruebas independiente.
-2. Añadir el producto WhatsApp y completar el alta del número de prueba que proporciona Meta.
-3. Desde WhatsApp > API Setup, añadir tu número personal de pruebas como destinatario permitido y completar el proceso de verificación.
-4. Copiar el Phone Number ID y generar un token de pruebas/sistema limitado a esta aplicación. No reutilizar el token de WhatsApp Business comercial.
-5. Configurar el webhook de la app con la URL real `https://almendras-staging-api.onrender.com/webhook/whatsapp`, un Verify Token nuevo y la suscripción al campo `messages`. Meta envía en ese campo tanto mensajes como actualizaciones `statuses`.
-6. Guardar App Secret, Verify Token, token de acceso y Phone Number ID únicamente en las variables protegidas del servicio API staging.
-7. Confirmar que el número de prueba puede iniciar conversaciones con el destinatario autorizado y que llegan mensajes y estados de entrega al webhook.
+1. Desde Chrome Android, entrar en [Meta for Developers](https://developers.facebook.com/apps) y crear una aplicación independiente. Elegir el caso de uso **Connect with customers through WhatsApp**; no seleccionar ni vincular el número comercial.
+2. En la aplicación, abrir **Start using the API / API Setup**. Conectar o crear una Messaging account de pruebas. Meta mostrará un número remitente de prueba, su **Phone Number ID** y un token temporal.
+3. En el campo **To**, añadir el número personal de pruebas en formato internacional y completar el código de confirmación. Enviar el mensaje de prueba `hello_world` y responder desde WhatsApp al número de pruebas para abrir la ventana de atención de 24 horas. El OTP del checkout actual se envía como texto libre; debe probarse con esa ventana abierta.
+4. Para pruebas prolongadas, crear un System User en Business Settings, asignarle únicamente la app y la Messaging account de staging y generar un token con los permisos `whatsapp_business_messaging` y `whatsapp_business_management`. El token temporal de API Setup caduca y solo es adecuado para una prueba inicial.
+5. En **App Dashboard → WhatsApp → Configuration**, o en **Use cases → Customize → Configuration** si se creó con el nuevo caso de uso, configurar:
+   - **Callback URL**: `https://almendras-staging-api.onrender.com/webhook/whatsapp` (usar la URL real del API).
+   - **Verify token**: un valor nuevo y aleatorio, idéntico al `WHATSAPP_VERIFY_TOKEN` de Render.
+   - Verificar y guardar. Meta enviará un GET; el servidor debe devolver el `hub.challenge` con HTTP 200.
+6. Suscribirse al campo `messages`. Ese campo notifica tanto los mensajes entrantes como los estados de mensajes salientes (`sent`, `delivered`, `read`, `failed`); no es necesario inventar un campo separado llamado `statuses`.
+7. En **App Dashboard → Settings → Basic**, copiar el **App Secret**. Guardar App Secret, Verify Token, token de acceso, Phone Number ID y versión Graph API compatible únicamente en los secretos del API staging.
+8. Desde el número personal de pruebas, enviar un mensaje al número de prueba de Meta. Confirmar que el webhook lo recibe, y repetir el mismo mensaje para comprobar que la deduplicación evita duplicados. Después, iniciar el OTP desde el checkout web y probar el registro de pedido.
 
 Los nombres de menú de Meta/Render pueden cambiar. No completar este proceso con activos comerciales ni aceptar una sustitución de número que pertenezca a producción.
 
