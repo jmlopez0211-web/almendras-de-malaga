@@ -4,10 +4,12 @@ import { fileURLToPath } from "node:url";
 import { createPool, closePool } from "../db/pool.js";
 import { parseCatalogSource, sha256, buildCatalogRows, stableJson } from "../db/catalogContract.js";
 import { importCatalogSnapshot } from "../db/catalogRepository.js";
+import { assertStagingEnvironment, assertStagingTarget } from "./staging-safety.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const apply = args.includes("--apply");
+const stagingMode = args.includes("--staging");
 const dryRun = args.includes("--dry-run") || !apply;
 const valueAfter = (flag) => {
   const index = args.indexOf(flag);
@@ -39,6 +41,8 @@ async function main() {
     comparison: null
   };
 
+  if (stagingMode) assertStagingEnvironment(process.env);
+
   if (dryRun) {
     report.comparison = {
       status: "NOT_RUN_DATABASE_NOT_CONNECTED",
@@ -49,13 +53,16 @@ async function main() {
   }
 
   if (expectedDatabase !== "almendras_test") throw new Error("Para --apply es obligatorio --expect-database almendras_test");
-  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL no está definida");
-  const pool = createPool();
+  if (!stagingMode && !process.env.DATABASE_URL) throw new Error("DATABASE_URL no está definida");
+  if (stagingMode) assertStagingEnvironment(process.env);
+  const connectionString = stagingMode ? process.env.STAGING_DATABASE_URL : process.env.DATABASE_URL;
+  const pool = createPool({ connectionString, applicationName: stagingMode ? "almendras-staging-catalog-import" : "almendras-test-catalog-import" });
   const client = await pool.connect();
   try {
     const identity = await client.query("SELECT current_database() AS database_name, current_setting('server_version_num')::int AS server_version_num");
     const dbName = identity.rows[0].database_name;
-    if (dbName !== expectedDatabase) throw new Error("Base rechazada: " + dbName + "; se esperaba " + expectedDatabase);
+    if (stagingMode) assertStagingTarget({ env: process.env, connectionString, currentDatabase: dbName });
+    else if (dbName !== expectedDatabase) throw new Error("Base rechazada: " + dbName + "; se esperaba " + expectedDatabase);
     if (identity.rows[0].server_version_num < 130000) throw new Error("Se requiere PostgreSQL 13 o superior");
 
     await client.query("BEGIN");
