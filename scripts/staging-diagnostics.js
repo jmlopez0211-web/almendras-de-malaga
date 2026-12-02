@@ -119,8 +119,17 @@ export async function runStagingDiagnostics({ env = process.env, logger = consol
         await client.query("CREATE FUNCTION public._almendras_staging_owner_probe() RETURNS integer LANGUAGE sql AS 'SELECT 1'");
         await client.query("GRANT CREATE ON SCHEMA public TO almendras_order_executor");
         await client.query("ALTER FUNCTION public._almendras_staging_owner_probe() OWNER TO almendras_order_executor");
+        await client.query("GRANT almendras_order_executor TO CURRENT_USER WITH SET FALSE");
+        const reset = await client.query(
+          "SELECT bool_and(NOT m.set_option) AS set_disabled FROM pg_auth_members m " +
+          "JOIN pg_roles target ON target.oid=m.roleid " +
+          "JOIN pg_roles member ON member.oid=m.member " +
+          "WHERE target.rolname='almendras_order_executor' AND member.rolname=current_user"
+        );
         await client.query("ROLLBACK");
-        ownerTransferWithSetProbe = { status: "PASS_ROLLED_BACK", detail: "La transferencia funciona con SET TRUE" };
+        ownerTransferWithSetProbe = reset.rows[0]?.set_disabled
+          ? { status: "PASS_ROLLED_BACK", detail: "Transferencia válida; SET puede volver a deshabilitarse" }
+          : { status: "PARTIAL", detail: "La transferencia funciona, pero no se verificó el reset SET FALSE" };
       } catch (error) {
         await client.query("ROLLBACK").catch(() => {});
         ownerTransferWithSetProbe = { status: "DENIED", detail: String(error.message || "error").slice(0, 300) };
