@@ -441,21 +441,36 @@ try{const savedLanguage=localStorage.getItem('almendrasLanguage');if(savedLangua
 
 
 
-(function setupStagingCheckout(){
+let stagingSafetyInitialized = false;
+let stagingCheckoutInitialized = false;
+let stagingApiWaiterRegistered = false;
+
+function setupStagingCheckout() {
  const isStaging=window.ALMENDRAS_APP_ENV==="staging";
  const panel=document.getElementById("webCheckoutPanel");
  const status=document.getElementById("checkoutStatus");
  if(!panel)return;
- const api=window.almendrasCheckoutApi;
- if(isStaging&&!api){
-  window.addEventListener("almendras:checkout-api-ready",setupStagingCheckout,{once:true});
-  return;
- }
 
  function showStatus(message,isError=false){
   if(status){status.textContent=message;status.classList.toggle("error",isError)}
  }
- function disableCommercialActions(){
+
+ if(!isStaging){
+  panel.hidden=true;
+  return;
+ }
+
+ // Safety boundary is established before waiting for any optional checkout module.
+ if(!stagingSafetyInitialized){
+  document.body.dataset.appEnv="staging";
+  if(!document.getElementById("stagingSafetyBanner")){
+   const banner=document.createElement("aside");
+   banner.id="stagingSafetyBanner";
+   banner.className="staging-safety-banner";
+   banner.textContent="ENTORNO DE PRUEBAS · No se realizan pedidos comerciales ni pagos reales.";
+   banner.setAttribute("role","status");
+   document.body.prepend(banner);
+  }
   document.querySelectorAll('a[href^="tel:"],a[href*="wa.me/"],a[href*="api.whatsapp.com/"]').forEach(link=>{
    link.removeAttribute("href");
    link.setAttribute("aria-disabled","true");
@@ -463,41 +478,41 @@ try{const savedLanguage=localStorage.getItem('almendrasLanguage');if(savedLangua
   });
   document.getElementById("sendCartWhatsApp666")?.setAttribute("hidden","");
   document.getElementById("sendCartWhatsApp666")?.setAttribute("disabled","");
-  document.getElementById("clearCart")?.removeAttribute("hidden");
   document.querySelector(".order-fields")?.setAttribute("hidden","");
-  document.querySelector(".cart-contact-actions a")?.setAttribute("hidden","");
+  document.querySelectorAll(".cart-contact-actions a").forEach(link=>link.setAttribute("hidden",""));
+
+  document.addEventListener("click",event=>{
+   const target=event.target?.closest?.('a[href^="tel:"],a[href*="wa.me/"],a[href*="api.whatsapp.com/"]');
+   if(target){event.preventDefault();event.stopImmediatePropagation()}
+  },true);
+
+  const observer=new MutationObserver(records=>{
+   for(const record of records)for(const node of record.addedNodes){
+    if(node.nodeType!==1)continue;
+    if(node.matches?.('a[href^="tel:"],a[href*="wa.me/"],a[href*="api.whatsapp.com/"]')){
+     node.removeAttribute("href");node.hidden=true;node.setAttribute("aria-disabled","true");
+    }
+    node.querySelectorAll?.('a[href^="tel:"],a[href*="wa.me/"],a[href*="api.whatsapp.com/"]').forEach(link=>{
+     link.removeAttribute("href");link.hidden=true;link.setAttribute("aria-disabled","true");
+    });
+   }
+  });
+  observer.observe(document.documentElement,{childList:true,subtree:true});
+  stagingSafetyInitialized=true;
  }
- if(!isStaging){
-  panel.hidden=true;
+
+ panel.hidden=false;
+ const api=window.almendrasCheckoutApi;
+ if(!api){
+  showStatus("Conectando con el checkout seguro de staging…");
+  if(!stagingApiWaiterRegistered){
+   stagingApiWaiterRegistered=true;
+   window.addEventListener("almendras:checkout-api-ready",setupStagingCheckout,{once:true});
+  }
   return;
  }
- document.body.dataset.appEnv="staging";
- if(!document.getElementById("stagingSafetyBanner")){
-  const banner=document.createElement("aside");
-  banner.id="stagingSafetyBanner";
-  banner.className="staging-safety-banner";
-  banner.textContent="ENTORNO DE PRUEBAS · No se realizan pedidos comerciales ni pagos reales.";
-  banner.setAttribute("role","status");
-  document.body.prepend(banner);
- }
- disableCommercialActions();
- panel.hidden=false;
- document.addEventListener("click",event=>{
-  const target=event.target?.closest?.('a[href^="tel:"],a[href*="wa.me/"],a[href*="api.whatsapp.com/"]');
-  if(target){event.preventDefault();event.stopImmediatePropagation()}
- },true);
- const observer=new MutationObserver(records=>{
-  for(const record of records)for(const node of record.addedNodes){
-   if(node.nodeType!==1)continue;
-   if(node.matches?.('a[href^="tel:"],a[href*="wa.me/"],a[href*="api.whatsapp.com/"]')){
-    node.removeAttribute("href");node.hidden=true;node.setAttribute("aria-disabled","true");
-   }
-   node.querySelectorAll?.('a[href^="tel:"],a[href*="wa.me/"],a[href*="api.whatsapp.com/"]').forEach(link=>{
-    link.removeAttribute("href");link.hidden=true;link.setAttribute("aria-disabled","true");
-   });
-  }
- });
- observer.observe(document.documentElement,{childList:true,subtree:true});
+ if(stagingCheckoutInitialized)return;
+ stagingCheckoutInitialized=true;
 
  const phoneInput=document.getElementById("checkoutPhone");
  const codeInput=document.getElementById("checkoutOtpCode");
@@ -520,7 +535,7 @@ try{const savedLanguage=localStorage.getItem('almendrasLanguage');if(savedLangua
   finally{
    busy=false;
    if(button)button.disabled=false;
-   if(submitButton)submitButton.disabled=!verified||!Array.isArray(window.storeAssistantTools?.readCart?.())||window.storeAssistantTools.readCart().length===0;
+   if(submitButton)submitButton.disabled=!verified||(window.storeAssistantTools?.readCart?.()||[]).length===0;
   }
  }
  requestButton?.addEventListener("click",()=>runButton(requestButton,async()=>{
@@ -561,4 +576,5 @@ try{const savedLanguage=localStorage.getItem('almendrasLanguage');if(savedLangua
   showStatus("Solicitud registrada: "+result.orderId+". Pendiente de confirmación comercial. No se ha realizado ningún pago.");
  }));
  if(submitButton)submitButton.disabled=true;
-})();
+}
+setupStagingCheckout();
