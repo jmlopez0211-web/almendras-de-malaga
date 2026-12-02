@@ -135,6 +135,18 @@ export async function runStagingDiagnostics({ env = process.env, logger = consol
       }
     }
 
+    const schemaPrivileges = await client.query(`
+      SELECT
+        pg_get_userbyid(n.nspowner) AS public_schema_owner,
+        has_schema_privilege(current_user,'public','USAGE') AS current_user_usage,
+        has_schema_privilege(current_user,'public','CREATE') AS current_user_create,
+        has_schema_privilege('almendras_order_executor','public','USAGE') AS executor_usage,
+        has_schema_privilege('almendras_order_executor','public','CREATE') AS executor_create,
+        has_schema_privilege('almendras_order_writer','public','USAGE') AS writer_usage,
+        has_schema_privilege('almendras_order_writer','public','CREATE') AS writer_create
+      FROM pg_namespace n WHERE n.nspname='public'
+    `);
+
     const objects = await client.query(`
       SELECT
         EXISTS (
@@ -164,6 +176,7 @@ export async function runStagingDiagnostics({ env = process.env, logger = consol
       migration_003_schema_records: migrationRecords,
       staging_roles: roles.rows,
       current_user_role_memberships: membership.rows,
+      public_schema_privileges: schemaPrivileges.rows[0],
       alter_role_probe: alterRoleProbe,
       set_role_probe: setRoleProbe,
       owner_transfer_probe: ownerTransferProbe,
