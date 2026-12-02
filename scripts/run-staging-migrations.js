@@ -90,7 +90,10 @@ async function recoverRolledBackMigration003(client, migrationVersion) {
         WHERE conrelid='public.orders'::regclass
           AND conname='orders_request_payload_sha256_format') AS hash_constraint,
       EXISTS(SELECT 1 FROM pg_roles
-        WHERE rolname IN ('almendras_order_executor','almendras_order_writer')) AS roles_exist,
+        WHERE rolname IN ('almendras_order_executor','almendras_order_writer')
+          AND (rolcanlogin AND rolname='almendras_order_executor'
+            OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+      ) AS unsafe_roles,
       (SELECT count(*)::int FROM pg_proc p
         JOIN pg_namespace n ON n.oid=p.pronamespace
         WHERE n.nspname='public'
@@ -98,7 +101,7 @@ async function recoverRolledBackMigration003(client, migrationVersion) {
             'find_order_by_request_key','list_orders_for_customer')) AS function_count
   `, [migrationVersion]);
   const s = state.rows[0];
-  if (s.recorded || s.hash_column || s.hash_constraint || s.roles_exist || s.function_count !== 0) {
+  if (s.recorded || s.hash_column || s.hash_constraint || s.unsafe_roles || s.function_count !== 0) {
     throw new Error("La migración 003 tiene objetos o registro parcial; se requiere revisión manual y no se limpiará su auditoría");
   }
   await client.query("DELETE FROM public.staging_migration_audit WHERE version=$1 AND status='applying'", [migrationVersion]);
@@ -211,6 +214,7 @@ export async function runStagingMigrations({ env = process.env, logger = console
         );
         applied.push({ version: migration.version, status: "applied" });
       } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
         await client.query(
           "UPDATE public.staging_migration_audit SET status='failed',last_error=$2 WHERE version=$1",
           [migration.version, String(error.message || "Error").slice(0, 2000)]
