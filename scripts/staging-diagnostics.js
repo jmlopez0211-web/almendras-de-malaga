@@ -58,6 +58,20 @@ export async function runStagingDiagnostics({ env = process.env, logger = consol
       ORDER BY rolname
     `);
 
+    const membership = await client.query(`
+      SELECT target.rolname,
+             pg_has_role(current_user, target.oid, 'MEMBER') AS is_member,
+             COALESCE(m.admin_option, false) AS admin_option,
+             COALESCE(m.set_option, true) AS set_option,
+             COALESCE(m.inherit_option, false) AS inherit_option
+      FROM pg_roles target
+      LEFT JOIN pg_auth_members m
+        ON m.roleid=target.oid
+       AND m.member=(SELECT oid FROM pg_roles WHERE rolname=current_user)
+      WHERE target.rolname IN ('almendras_order_executor','almendras_order_writer')
+      ORDER BY target.rolname
+    `);
+
     const objects = await client.query(`
       SELECT
         EXISTS (
