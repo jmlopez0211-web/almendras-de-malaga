@@ -22,6 +22,70 @@ function sha256(value) {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
+async function prepareMigration003Roles(client) {
+  const identity = await client.query(
+    "SELECT current_user AS role_name, r.rolcreaterole FROM pg_roles r WHERE r.rolname=current_user"
+  );
+  if (!identity.rows[0]?.rolcreaterole) {
+    throw new Error("El usuario de staging no tiene CREATEROLE; no se pueden preparar los roles de la migración 003");
+  }
+  for (const roleName of ["almendras_order_executor", "almendras_order_writer"]) {
+    const found = await client.query(
+      "SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
+      [roleName]
+    );
+    if (!found.rowCount) {
+      await client.query(
+        "CREATE ROLE " + roleName + " NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
+      );
+    } else {
+      const flags = found.rows[0];
+      if (flags.rolcanlogin || flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole ||
+          flags.rolreplication || flags.rolbypassrls) {
+        throw new Error("El rol " + roleName + " ya existe con atributos no esperados; requiere revisión manual");
+      }
+    }
+    await client.query("GRANT " + roleName + " TO CURRENT_USER WITH ADMIN OPTION");
+    const membership = await client.query(
+      "SELECT m.admin_option FROM pg_auth_members m " +
+      "JOIN pg_roles target ON target.oid=m.roleid " +
+      "JOIN pg_roles member ON member.oid=m.member " +
+      "WHERE target.rolname=$1 AND member.rolname=current_user",
+      [roleName]
+    );
+    if (!membership.rows[0]?.admin_option) {
+      throw new Error("No se pudo conceder administración temporal de " + roleName + " al ejecutor");
+    }
+  }
+}
+
+async function recoverRolledBackMigration003(client, migrationVersion) {
+  if (migrationVersion !== "003_orders_idempotency_write_boundary") return false;
+  const state = await client.query(`
+    SELECT
+      EXISTS(SELECT 1 FROM public.schema_migrations WHERE version=$1) AS recorded,
+      EXISTS(SELECT 1 FROM information_schema.columns
+        WHERE table_schema='public' AND table_name='orders'
+          AND column_name='request_payload_sha256') AS hash_column,
+      EXISTS(SELECT 1 FROM pg_constraint
+        WHERE conrelid='public.orders'::regclass
+          AND conname='orders_request_payload_sha256_format') AS hash_constraint,
+      EXISTS(SELECT 1 FROM pg_roles
+        WHERE rolname IN ('almendras_order_executor','almendras_order_writer')) AS roles_exist,
+      (SELECT count(*)::int FROM pg_proc p
+        JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='public'
+          AND p.proname IN ('create_order_atomic','find_order_by_id',
+            'find_order_by_request_key','list_orders_for_customer')) AS function_count
+  `, [migrationVersion]);
+  const s = state.rows[0];
+  if (s.recorded || s.hash_column || s.hash_constraint || s.roles_exist || s.function_count !== 0) {
+    throw new Error("La migración 003 tiene objetos o registro parcial; se requiere revisión manual y no se limpiará su auditoría");
+  }
+  await client.query("DELETE FROM public.staging_migration_audit WHERE version=$1 AND status='applying'", [migrationVersion]);
+  return true;
+}
+
 export async function runStagingMigrations({ env = process.env, logger = console } = {}) {
   assertStagingEnvironment(env);
   const connectionString = env.STAGING_DATABASE_URL;
@@ -77,8 +141,13 @@ export async function runStagingMigrations({ env = process.env, logger = console
         if (String(prior.checksum_sha256).trim() !== checksum) {
           throw new Error("Checksum distinto para " + migration.version + "; requiere revisión manual");
         }
-        if ((prior.status === "failed" || prior.status === "applying") && !isApplied) {
-          throw new Error("Migración " + migration.version + " quedó en estado " + prior.status + "; no se repetirá automáticamente");
+        if (prior.status === "applying" && !isApplied) {
+          const recovered = await recoverRolledBackMigration003(client, migration.version);
+          if (!recovered) {
+            throw new Error("Migración " + migration.version + " quedó en estado applying; no se repetirá automáticamente");
+          }
+        } else if (prior.status === "failed" && !isApplied) {
+          throw new Error("Migración " + migration.version + " quedó en estado failed; requiere revisión manual");
         }
       }
 
@@ -90,6 +159,10 @@ export async function runStagingMigrations({ env = process.env, logger = console
         );
         applied.push({ version: migration.version, status: "already_applied" });
         continue;
+      }
+
+      if (migration.version === "003_orders_idempotency_write_boundary") {
+        await prepareMigration003Roles(client);
       }
 
       await client.query(
