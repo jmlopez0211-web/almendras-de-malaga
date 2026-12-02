@@ -11,7 +11,8 @@ const MIGRATIONS = [
   { file: "database/001_initial_v1.1.sql", version: "001_initial_v1.1" },
   { file: "database/002_catalog_source_order.sql", version: "002_catalog_source_order" },
   { file: "database/003_orders_idempotency_write_boundary.sql", version: "003_orders_idempotency_write_boundary" },
-  { file: "database/004_phase_b_identity_outbox.sql", version: "004_phase_b_identity_outbox" }
+  { file: "database/004_phase_b_identity_outbox.sql", version: "004_phase_b_identity_outbox" },
+  { file: "database/005_whatsapp_delivery_reconciliation.sql", version: "005_whatsapp_delivery_reconciliation" }
 ];
 const LOCK_NAMESPACE = 73120;
 const LOCK_ID = 12004;
