@@ -22,40 +22,59 @@ function sha256(value) {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
-async function prepareMigration003Roles(client) {
+async function prepareMigration003Roles(client, env) {
   const identity = await client.query(
     "SELECT current_user AS role_name, r.rolcreaterole FROM pg_roles r WHERE r.rolname=current_user"
   );
   if (!identity.rows[0]?.rolcreaterole) {
     throw new Error("El usuario de staging no tiene CREATEROLE; no se pueden preparar los roles de la migración 003");
   }
-  for (const roleName of ["almendras_order_executor", "almendras_order_writer"]) {
-    const found = await client.query(
-      "SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
-      [roleName]
+  const writerPassword = env.STAGING_ORDER_WRITER_PASSWORD;
+  if (typeof writerPassword !== "string" || writerPassword.length < 40) {
+    throw new Error("STAGING_ORDER_WRITER_PASSWORD debe contener al menos 40 caracteres");
+  }
+  const quotedWriter = await client.query("SELECT format('%L',$1::text) AS literal", [writerPassword]);
+
+  const executor = await client.query(
+    "SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname='almendras_order_executor'"
+  );
+  if (!executor.rowCount) {
+    await client.query(
+      "CREATE ROLE almendras_order_executor NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
     );
-    if (!found.rowCount) {
-      await client.query(
-        "CREATE ROLE " + roleName + " NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
-      );
-    } else {
-      const flags = found.rows[0];
-      if (flags.rolcanlogin || flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole ||
-          flags.rolreplication || flags.rolbypassrls) {
-        throw new Error("El rol " + roleName + " ya existe con atributos no esperados; requiere revisión manual");
-      }
+  } else {
+    const flags = executor.rows[0];
+    if (flags.rolcanlogin || flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole ||
+        flags.rolreplication || flags.rolbypassrls) {
+      throw new Error("almendras_order_executor existe con atributos no esperados; requiere revisión manual");
     }
-    await client.query("GRANT " + roleName + " TO CURRENT_USER WITH ADMIN OPTION");
-    const membership = await client.query(
-      "SELECT m.admin_option FROM pg_auth_members m " +
-      "JOIN pg_roles target ON target.oid=m.roleid " +
-      "JOIN pg_roles member ON member.oid=m.member " +
-      "WHERE target.rolname=$1 AND member.rolname=current_user",
-      [roleName]
+  }
+
+  const writer = await client.query(
+    "SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname='almendras_order_writer'"
+  );
+  if (!writer.rowCount) {
+    await client.query(
+      "CREATE ROLE almendras_order_writer LOGIN PASSWORD " + quotedWriter.rows[0].literal +
+      " NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
     );
-    if (!membership.rows[0]?.admin_option) {
-      throw new Error("No se pudo conceder administración temporal de " + roleName + " al ejecutor");
+  } else {
+    const flags = writer.rows[0];
+    if (!flags.rolcanlogin || flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole ||
+        flags.rolreplication || flags.rolbypassrls) {
+      throw new Error("almendras_order_writer existe con atributos no esperados; no se modificará");
     }
+  }
+
+  await client.query("GRANT almendras_order_executor TO CURRENT_USER WITH SET TRUE");
+  const membership = await client.query(
+    "SELECT m.set_option FROM pg_auth_members m " +
+    "JOIN pg_roles target ON target.oid=m.roleid " +
+    "JOIN pg_roles member ON member.oid=m.member " +
+    "WHERE target.rolname='almendras_order_executor' AND member.rolname=current_user"
+  );
+  if (!membership.rows[0]?.set_option) {
+    throw new Error("No se pudo habilitar SET temporal para transferir las funciones al rol ejecutor");
   }
 }
 
@@ -121,8 +140,9 @@ export async function runStagingMigrations({ env = process.env, logger = console
     for (const migration of MIGRATIONS) {
       const current = await client.query("SELECT current_database() AS database_name");
       assertStagingTarget({ env, connectionString, currentDatabase: current.rows[0].database_name });
-      const sql = await readFile(path.join(ROOT, migration.file), "utf8");
-      const checksum = sha256(sql);
+      const sourceSql = await readFile(path.join(ROOT, migration.file), "utf8");
+      const checksum = sha256(sourceSql);
+      let sql = sourceSql;
       const audit = await client.query(
         "SELECT checksum_sha256,status FROM public.staging_migration_audit WHERE version=$1",
         [migration.version]
@@ -162,7 +182,13 @@ export async function runStagingMigrations({ env = process.env, logger = console
       }
 
       if (migration.version === "003_orders_idempotency_write_boundary") {
-        await prepareMigration003Roles(client);
+        await prepareMigration003Roles(client, env);
+        const rolesBlock = /DO \\$roles\\$[\\s\\S]*?\\$roles\\$;/;
+        if (!rolesBlock.test(sql)) {
+          throw new Error("No se pudo identificar el bloque de roles de la migración 003; se aborta sin modificar el SQL");
+        }
+        sql = sql.replace(rolesBlock, "-- Roles preprovisionados de forma compatible con Render; checksum del SQL original conservado.");
+        logger.log("Migración 003: roles preprovisionados con CREATE ROLE y SET temporal; se omite únicamente el bloque ALTER ROLE no permitido por Render.");
       }
 
       await client.query(
