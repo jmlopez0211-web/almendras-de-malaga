@@ -537,3 +537,5 @@ body:has(#cartModal[aria-hidden=false]) .chat-fab,body:has(#cartModal[aria-hidde
 .checkout-status.error{color:#9b2424}
 body[data-app-env="staging"] a[aria-disabled="true"]{pointer-events:none}
 @media(max-width:600px){.web-checkout-panel{padding:.85rem;margin:.75rem 0}.web-checkout-panel input{font-size:16px}}
+
+.staging-safety-banner{position:relative;z-index:1000;padding:.65rem 1rem;text-align:center;background:#fff2d6;color:#604300;border-bottom:1px solid #d5b66b;font-size:.86rem;font-weight:700}
