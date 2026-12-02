@@ -1,0 +1,104 @@
+import pg from "pg";
+import { assertStagingEnvironment, assertStagingTarget } from "./staging-safety.js";
+
+const { Client } = pg;
+
+export async function runStagingDiagnostics({ env = process.env, logger = console } = {}) {
+  assertStagingEnvironment(env);
+  const connectionString = env.STAGING_DATABASE_URL;
+  const client = new Client({
+    connectionString,
+    application_name: "almendras-staging-readonly-diagnostics",
+    connectionTimeoutMillis: 10000
+  });
+  let connected = false;
+  try {
+    await client.connect();
+    connected = true;
+    const identity = await client.query(`
+      SELECT current_database() AS database_name,
+             current_user AS connected_user,
+             current_setting('server_version') AS server_version,
+             r.rolsuper AS current_user_is_superuser,
+             r.rolcreaterole AS current_user_can_create_roles,
+             r.rolcreatedb AS current_user_can_create_databases
+      FROM pg_roles r WHERE r.rolname = current_user
+    `);
+    assertStagingTarget({ env, connectionString, currentDatabase: identity.rows[0].database_name });
+
+    const auditExists = await client.query("SELECT to_regclass('public.staging_migration_audit') IS NOT NULL AS exists");
+    let audit = [];
+    if (auditExists.rows[0].exists) {
+      const result = await client.query(`
+        SELECT version, status, checksum_sha256, started_at, applied_at, last_error
+        FROM public.staging_migration_audit
+        WHERE version LIKE '003%'
+        ORDER BY version
+      `);
+      audit = result.rows;
+    }
+
+    const schemaExists = await client.query("SELECT to_regclass('public.schema_migrations') IS NOT NULL AS exists");
+    let migrationRecords = [];
+    if (schemaExists.rows[0].exists) {
+      const result = await client.query(
+        "SELECT version, description FROM public.schema_migrations WHERE version LIKE '003%' ORDER BY version"
+      );
+      migrationRecords = result.rows;
+    }
+
+    const roles = await client.query(`
+      SELECT rolname, rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+             rolinherit, rolreplication, rolbypassrls
+      FROM pg_roles
+      WHERE rolname IN (
+        'almendras_order_executor','almendras_order_writer',
+        'almendras_app_test','almendras_app_ro'
+      )
+      ORDER BY rolname
+    `);
+
+    const objects = await client.query(`
+      SELECT
+        EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema='public' AND table_name='orders'
+            AND column_name='request_payload_sha256'
+        ) AS request_hash_column_exists,
+        EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conrelid='public.orders'::regclass
+            AND conname='orders_request_payload_sha256_format'
+        ) AS request_hash_constraint_exists,
+        (SELECT count(*)::int FROM pg_proc p
+          JOIN pg_namespace n ON n.oid=p.pronamespace
+          WHERE n.nspname='public'
+            AND p.proname IN ('create_order_atomic','find_order_by_id',
+              'find_order_by_request_key','list_orders_for_customer')
+        ) AS idempotency_function_count
+    `);
+
+    const result = {
+      diagnostic: "read-only",
+      database: identity.rows[0],
+      audit_table_exists: auditExists.rows[0].exists,
+      migration_003_audit: audit,
+      schema_migrations_exists: schemaExists.rows[0].exists,
+      migration_003_schema_records: migrationRecords,
+      staging_roles: roles.rows,
+      migration_003_objects: objects.rows[0]
+    };
+    logger.log("STAGING_READONLY_DIAGNOSTICS " + JSON.stringify(result));
+    return result;
+  } finally {
+    if (connected) await client.end();
+  }
+}
+
+const isMain = process.argv[1] && new URL(import.meta.url).pathname === process.argv[1];
+if (isMain) {
+  runStagingDiagnostics().catch(error => {
+    console.error("Diagnóstico staging abortado:", error.message);
+    process.exitCode = 1;
+  });
+}
