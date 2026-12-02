@@ -72,6 +72,19 @@ export async function runStagingDiagnostics({ env = process.env, logger = consol
       ORDER BY target.rolname
     `);
 
+    let alterRoleProbe = { status: "NOT_RUN", detail: null };
+    if (roles.rows.some(role => role.rolname === "almendras_order_executor")) {
+      try {
+        await client.query("BEGIN");
+        await client.query("ALTER ROLE almendras_order_executor NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS");
+        await client.query("ROLLBACK");
+        alterRoleProbe = { status: "PASS_ROLLED_BACK", detail: "ALTER ROLE permitido para el ejecutor" };
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        alterRoleProbe = { status: "DENIED", detail: String(error.message || "error").slice(0, 300) };
+      }
+    }
+
     const objects = await client.query(`
       SELECT
         EXISTS (
