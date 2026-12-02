@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { assertStagingEnvironment, assertStagingTarget } from "./staging-safety.js";
+import { runStagingDiagnostics } from "./staging-diagnostics.js";
 
 const { Client } = pg;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -129,7 +130,10 @@ export async function runStagingMigrations({ env = process.env, logger = console
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  runStagingMigrations().catch(error => {
+  const task = process.env.STAGING_DIAGNOSTICS_ONLY === "true"
+    ? runStagingDiagnostics()
+    : runStagingMigrations();
+  task.catch(error => {
     console.error("Migraciones staging abortadas:", error.message);
     process.exitCode = 1;
   });
