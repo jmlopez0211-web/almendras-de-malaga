@@ -40,6 +40,7 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
     if (flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole || flags.rolreplication || flags.rolbypassrls) {
       throw new Error("El rol escritor tiene privilegios elevados; no se modificará");
     }
+    await client.query("GRANT almendras_order_writer TO CURRENT_USER WITH ADMIN OPTION");
     const quoted = await client.query("SELECT format('%L',$1::text) AS literal", [password]);
     await client.query(
       "ALTER ROLE almendras_order_writer WITH LOGIN PASSWORD " + quoted.rows[0].literal +
