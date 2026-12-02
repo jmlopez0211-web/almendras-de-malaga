@@ -20,6 +20,30 @@ const WA_VERIFY=process.env.WHATSAPP_VERIFY_TOKEN;
 const WA_APP_SECRET=process.env.WHATSAPP_APP_SECRET;
 const WA_API_VERSION=process.env.WHATSAPP_API_VERSION;
 const SITE_ORIGIN="https://jmlopez0211-web.github.io";
+const APP_ENV = process.env.APP_ENV || (process.env.NODE_ENV === "test" ? "test" : "production");
+const KNOWN_APP_ENVS = new Set(["staging", "production", "test", "development"]);
+if (!KNOWN_APP_ENVS.has(APP_ENV)) throw new Error("APP_ENV debe ser staging, production, test o development");
+function parseAllowedOrigins() {
+ const raw = String(process.env.ALLOWED_ORIGINS || "").trim();
+ if (APP_ENV === "staging" && !raw) throw new Error("ALLOWED_ORIGINS es obligatoria en staging");
+ const values = raw ? raw.split(",").map(value => value.trim()).filter(Boolean) : [SITE_ORIGIN];
+ const origins = new Set();
+ for (const value of values) {
+  let parsed;
+  try { parsed = new URL(value); } catch { throw new Error("ALLOWED_ORIGINS contiene una URL inválida"); }
+  if (!["https:", "http:"].includes(parsed.protocol) || parsed.origin !== value || parsed.username || parsed.password) {
+   throw new Error("ALLOWED_ORIGINS solo admite orígenes HTTP(S) exactos, sin rutas ni credenciales");
+  }
+  origins.add(parsed.origin);
+ }
+ if (APP_ENV === "test" || APP_ENV === "development") {
+  origins.add("http://localhost:8080");
+  origins.add("http://127.0.0.1:8080");
+ }
+ return origins;
+}
+const ALLOWED_ORIGINS = parseAllowedOrigins();
+function isAllowedOrigin(origin) { return !origin || ALLOWED_ORIGINS.has(origin); }
 const CATALOG_PATH=path.join(process.cwd(),"data","catalog.js");
 const catalogSource=fs.readFileSync(CATALOG_PATH,"utf8");
 const catalogMatch=catalogSource.match(/window\.PRODUCTS\s*=\s*(\{[\s\S]*\})\s*;?\s*$/);
@@ -146,8 +170,8 @@ async function aiReply(history,message,channel="web",products=PRODUCTS,fetchImpl
 }
 async function handleChat(req,res,deps={}){
  const origin=req.headers.origin||"";
- if(origin&&origin!==SITE_ORIGIN&&origin!=="http://localhost:8080"&&origin!=="http://127.0.0.1:8080")return send(res,403,{error:"Origen no permitido"});
- res.setHeader("Access-Control-Allow-Origin",origin||SITE_ORIGIN);res.setHeader("Vary","Origin");
+ if(origin&&!isAllowedOrigin(origin))return send(res,403,{error:"Origen no permitido"});
+ res.setHeader("Access-Control-Allow-Origin",origin||Array.from(ALLOWED_ORIGINS)[0]);res.setHeader("Vary","Origin");
  if(req.method==="OPTIONS"){res.writeHead(204,{"Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type"});return res.end()}
  if(!String(req.headers["content-type"]||"").toLowerCase().startsWith("application/json"))return send(res,415,{error:"Content-Type debe ser application/json"});
  if(!rateLimit(getClientKey(req)))return send(res,429,{error:"Has enviado demasiadas consultas. Inténtalo más tarde."});
@@ -195,14 +219,14 @@ async function readJsonRequest(req,max=20000) {
 }
 function setPhaseBCors(req,res) {
  const origin=req.headers.origin||"";
- if(origin&&origin!==SITE_ORIGIN&&origin!=="http://localhost:8080"&&origin!=="http://127.0.0.1:8080"){
+ if(origin&&!isAllowedOrigin(origin)){
   send(res,403,{error:"Origen no permitido"});return false;
  }
  const url=new URL(req.url,"http://localhost");
  if(req.method==="POST"&&url.pathname.startsWith("/api/")&&!origin){
   send(res,403,{error:"Se requiere un origen de navegador permitido"});return false;
  }
- res.setHeader("Access-Control-Allow-Origin",origin||SITE_ORIGIN);
+ res.setHeader("Access-Control-Allow-Origin",origin||Array.from(ALLOWED_ORIGINS)[0]);
  res.setHeader("Access-Control-Allow-Credentials","true");
  res.setHeader("Vary","Origin");
  if(req.method==="OPTIONS"){
@@ -350,9 +374,44 @@ async function processWhatsApp(payload){
   }
  }
 }
-async function handleRequest(req,res,deps={}){
+
+async function checkDatabaseReadiness(poolFactory, expectedDatabase) {
+ const pool=poolFactory();
+ const client=await pool.connect();
+ try {
+  const result=await client.query("SELECT current_database() AS database_name, current_setting('server_version_num')::int AS server_version_num");
+  const database=result.rows[0].database_name;
+  if(expectedDatabase&&database!==expectedDatabase)throw new Error("database_mismatch");
+  return {ok:true,database,postgresMajor:Math.floor(Number(result.rows[0].server_version_num)/10000)};
+ } finally { client.release(); }
+}
+async function handleReadiness(res,deps={}) {
+ const expected=APP_ENV==="staging"?"almendras_test":null;
+ const catalogFactory=deps.poolFactory||getPool;
+ const orderFactory=deps.orderPoolFactory||deps.poolFactory||getOrderPool;
+ const [catalog,orders]=await Promise.allSettled([
+  checkDatabaseReadiness(catalogFactory,expected),
+  checkDatabaseReadiness(orderFactory,expected)
+ ]);
+ const checks={
+  api:true,
+  catalogDatabase:catalog.status==="fulfilled"?catalog.value.ok:false,
+  ordersDatabase:orders.status==="fulfilled"?orders.value.ok:false
+ };
+ const ok=checks.catalogDatabase&&checks.ordersDatabase;
+ return send(res,ok?200:503,{
+  ok,
+  environment:APP_ENV,
+  checks,
+  databases: {
+   catalog:catalog.status==="fulfilled"?{database:catalog.value.database,postgresMajor:catalog.value.postgresMajor}:null,
+   orders:orders.status==="fulfilled"?{database:orders.value.database,postgresMajor:orders.value.postgresMajor}:null
+  }
+ });
+}
+\nasync function handleRequest(req,res,deps={}){
  const url=new URL(req.url,"http://localhost");
- if(req.method==="GET"&&url.pathname==="/health")return send(res,200,{ok:true,service:"almendras-assistant",aiConfigured:Boolean(OPENAI_API_KEY),whatsappConfigured:Boolean(WA_TOKEN&&WA_PHONE_ID&&WA_VERIFY&&WA_APP_SECRET&&WA_API_VERSION)});
+ if(req.method==="GET"&&url.pathname==="/health")return send(res,200,{ok:true,service:"almendras-assistant",environment:APP_ENV,aiConfigured:Boolean(OPENAI_API_KEY),whatsappConfigured:Boolean(WA_TOKEN&&WA_PHONE_ID&&WA_VERIFY&&WA_APP_SECRET&&WA_API_VERSION)});\n if(req.method==="GET"&&url.pathname==="/health/ready"){try{return await handleReadiness(res,deps)}catch{return send(res,503,{ok:false,environment:APP_ENV,checks:{api:true,catalogDatabase:false,ordersDatabase:false}})}}
  if(url.pathname==="/api/chat"&&(req.method==="POST"||req.method==="OPTIONS"))return handleChat(req,res,deps);
   if(url.pathname.startsWith("/api/auth/")||url.pathname.startsWith("/api/orders")||url.pathname==="/internal/workers/phase-b")
    return handlePhaseBRequest(req,res,deps);
