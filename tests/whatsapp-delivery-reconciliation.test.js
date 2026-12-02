@@ -36,7 +36,7 @@ test("persiste un status Meta con clave determinista y parámetros separados", a
   assert.match(pool.calls[0].sql, /record_whatsapp_delivery_status/);
   assert.equal(pool.calls[0].params[0], "123456789012345");
   assert.equal(pool.calls[0].params[1], "wamid.staging.001");
-  assert.equal(pool.calls[0].params[2], "+34600000000");
+  assert.equal(pool.calls[0].params[2], "34600000000");
   assert.equal(pool.calls[0].params[3], "delivered");
   assert.match(pool.calls[0].params[5], /^[0-9a-f]{64}$/);
 });
