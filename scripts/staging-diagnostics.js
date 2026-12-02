@@ -85,6 +85,32 @@ export async function runStagingDiagnostics({ env = process.env, logger = consol
       }
     }
 
+    let setRoleProbe = { status: "NOT_RUN", detail: null };
+    let ownerTransferProbe = { status: "NOT_RUN", detail: null };
+    if (roles.rows.some(role => role.rolname === "almendras_order_executor")) {
+      try {
+        await client.query("BEGIN");
+        await client.query("GRANT almendras_order_executor TO CURRENT_USER WITH SET TRUE");
+        await client.query("ROLLBACK");
+        setRoleProbe = { status: "PASS_ROLLED_BACK", detail: "Se puede habilitar SET temporalmente" };
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        setRoleProbe = { status: "DENIED", detail: String(error.message || "error").slice(0, 300) };
+      }
+
+      try {
+        await client.query("BEGIN");
+        await client.query("CREATE FUNCTION public._almendras_staging_owner_probe() RETURNS integer LANGUAGE sql AS 'SELECT 1'");
+        await client.query("GRANT CREATE ON SCHEMA public TO almendras_order_executor");
+        await client.query("ALTER FUNCTION public._almendras_staging_owner_probe() OWNER TO almendras_order_executor");
+        await client.query("ROLLBACK");
+        ownerTransferProbe = { status: "PASS_ROLLED_BACK", detail: "La transferencia de propiedad es posible" };
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        ownerTransferProbe = { status: "DENIED", detail: String(error.message || "error").slice(0, 300) };
+      }
+    }
+
     const objects = await client.query(`
       SELECT
         EXISTS (
@@ -115,6 +141,8 @@ export async function runStagingDiagnostics({ env = process.env, logger = consol
       staging_roles: roles.rows,
       current_user_role_memberships: membership.rows,
       alter_role_probe: alterRoleProbe,
+      set_role_probe: setRoleProbe,
+      owner_transfer_probe: ownerTransferProbe,
       migration_003_objects: objects.rows[0]
     };
     logger.log("STAGING_READONLY_DIAGNOSTICS " + JSON.stringify(result));
