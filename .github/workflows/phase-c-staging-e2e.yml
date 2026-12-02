@@ -1,0 +1,92 @@
+name: Fase C — staging cloud validation
+
+on:
+  push:
+    branches:
+      - feature/entrega-1.2-postgresql
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase-c-staging-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  staging-cloud-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: almendras_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d almendras_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      APP_ENV: staging
+      NODE_ENV: production
+      ALLOWED_ORIGINS: https://almendras-staging-web.onrender.com,https://jmlopez0211-web.github.io
+      STAGING_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/almendras_test
+      STAGING_DATABASE_HOST_ALLOWLIST: 127.0.0.1
+      STAGING_ORDER_WRITER_PASSWORD: ci-only-staging-writer-password-0123456789-abcdefgh
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/almendras_test
+      ORDER_DATABASE_URL: postgresql://almendras_order_writer:ci-only-staging-writer-password-0123456789-abcdefgh@127.0.0.1:5432/almendras_test
+      ORDER_WRITER_DATABASE_URL: postgresql://almendras_order_writer:ci-only-staging-writer-password-0123456789-abcdefgh@127.0.0.1:5432/almendras_test
+
+    steps:
+      - name: Checkout approved integration branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/entrega-1.2-postgresql
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install backend dependencies
+        run: npm install --no-audit --no-fund --ignore-scripts
+
+      - name: Check JavaScript syntax
+        run: npm run check
+
+      - name: Test staging safety guards and frontend adapters
+        run: npm run test:phase-c
+
+      - name: Apply migrations in disposable PostgreSQL
+        run: npm run staging:migrate
+
+      - name: Provision isolated staging writer
+        run: npm run staging:roles
+
+      - name: Import and compare the 151-product catalogue
+        run: npm run staging:catalog:import
+
+      - name: Run Phase B database integration tests
+        run: npm run test:phase-b
+
+      - name: Run order repository regression tests
+        run: node --test tests/order-repository.test.js
+
+      - name: Run HTTP, catalogue and webhook regression tests
+        run: npm run test:server-integration
+
+      - name: Validate published catalogue structure
+        run: |
+          python3 scripts/validate_site.py
+          npm run seo:check
+
+      - name: Verify unchanged protected migrations
+        run: |
+          git diff --exit-code 5c8b675dfe741d899a3d75340b95e429741e035b -- database/001_initial_v1.1.sql database/002_catalog_source_order.sql database/003_orders_idempotency_write_boundary.sql database/004_phase_b_identity_outbox.sql
+
