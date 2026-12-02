@@ -183,7 +183,7 @@ export async function runStagingMigrations({ env = process.env, logger = console
 
       if (migration.version === "003_orders_idempotency_write_boundary") {
         await prepareMigration003Roles(client, env);
-        const rolesBlock = /DO \\$roles\\$[\\s\\S]*?\\$roles\\$;/;
+        const rolesBlock = /DO \$roles\$[\s\S]*?\$roles\$;/;
         if (!rolesBlock.test(sql)) {
           throw new Error("No se pudo identificar el bloque de roles de la migración 003; se aborta sin modificar el SQL");
         }
