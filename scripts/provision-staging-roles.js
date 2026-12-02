@@ -32,20 +32,14 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
     const identity = await client.query("SELECT current_database() AS database_name");
     assertStagingTarget({ env, connectionString, currentDatabase: identity.rows[0].database_name });
     const role = await client.query(
-      "SELECT rolname,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
+      "SELECT rolname,rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
       [ROLE]
     );
     if (role.rowCount !== 1) throw new Error("La migración 003 debe haber creado almendras_order_writer antes de provisionar el login");
     const flags = role.rows[0];
-    if (flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole || flags.rolreplication || flags.rolbypassrls) {
-      throw new Error("El rol escritor tiene privilegios elevados; no se modificará");
+    if (!flags.rolcanlogin || flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole || flags.rolreplication || flags.rolbypassrls) {
+      throw new Error("El rol escritor no tiene la configuración LOGIN segura esperada");
     }
-    await client.query("GRANT almendras_order_writer TO CURRENT_USER WITH ADMIN OPTION");
-    const quoted = await client.query("SELECT format('%L',$1::text) AS literal", [password]);
-    await client.query(
-      "ALTER ROLE almendras_order_writer WITH LOGIN PASSWORD " + quoted.rows[0].literal +
-      " NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
-    );
     const verify = await client.query(
       "SELECT rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolinherit,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
       [ROLE]
@@ -57,24 +51,23 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
     }
 
     const reader = await client.query(
-      "SELECT oid,rolname,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
+      "SELECT oid,rolname,rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
       [CATALOG_ROLE]
     );
+    const quotedReader = await client.query("SELECT format('%L',$1::text) AS literal", [catalogPassword]);
     if (!reader.rowCount) {
-      await client.query("CREATE ROLE almendras_app_test NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS");
+      await client.query(
+        "CREATE ROLE almendras_app_test LOGIN PASSWORD " + quotedReader.rows[0].literal +
+        " NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
+      );
     } else {
       const flags = reader.rows[0];
-      if (flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole || flags.rolreplication || flags.rolbypassrls) {
-        throw new Error("El rol lector de catálogo tiene privilegios elevados; no se modificará");
+      if (!flags.rolcanlogin || flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole || flags.rolreplication || flags.rolbypassrls) {
+        throw new Error("El rol lector de catálogo existe con atributos no esperados; no se modificará");
       }
       const memberships = await client.query("SELECT 1 FROM pg_auth_members WHERE member=$1 LIMIT 1", [flags.oid]);
       if (memberships.rowCount) throw new Error("El rol lector de catálogo no puede heredar permisos de otros roles");
     }
-    const quotedReader = await client.query("SELECT format('%L',$1::text) AS literal", [catalogPassword]);
-    await client.query(
-      "ALTER ROLE almendras_app_test WITH LOGIN PASSWORD " + quotedReader.rows[0].literal +
-      " NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
-    );
     await client.query("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM almendras_app_test");
     await client.query("REVOKE ALL ON SCHEMA public FROM almendras_app_test");
     await client.query("GRANT USAGE ON SCHEMA public TO almendras_app_test");
@@ -103,21 +96,20 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
       "SELECT oid,rolname,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
       [CATALOG_VIEW_ROLE]
     );
+    const quotedViewReader = await client.query("SELECT format('%L',$1::text) AS literal", [catalogPassword]);
     if (!viewRole.rowCount) {
-      await client.query("CREATE ROLE almendras_app_ro NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS");
+      await client.query(
+        "CREATE ROLE almendras_app_ro LOGIN PASSWORD " + quotedViewReader.rows[0].literal +
+        " NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
+      );
     } else {
       const flags = viewRole.rows[0];
-      if (flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole || flags.rolreplication || flags.rolbypassrls) {
-        throw new Error("El rol lector de la vista PostgreSQL tiene privilegios elevados; no se modificará");
+      if (!flags.rolcanlogin || flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole || flags.rolreplication || flags.rolbypassrls) {
+        throw new Error("El rol lector de la vista existe con atributos no esperados; no se modificará");
       }
       const memberships = await client.query("SELECT 1 FROM pg_auth_members WHERE member=$1 LIMIT 1", [flags.oid]);
       if (memberships.rowCount) throw new Error("El rol lector de la vista no puede heredar permisos de otros roles");
     }
-    const quotedViewReader = await client.query("SELECT format('%L',$1::text) AS literal", [catalogPassword]);
-    await client.query(
-      "ALTER ROLE almendras_app_ro WITH LOGIN PASSWORD " + quotedViewReader.rows[0].literal +
-      " NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
-    );
     await client.query("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM almendras_app_ro");
     await client.query("REVOKE ALL ON SCHEMA public FROM almendras_app_ro");
     await client.query("GRANT USAGE ON SCHEMA public TO almendras_app_ro");
@@ -138,8 +130,7 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
       throw new Error("La verificación del rol lector exclusivo de la vista ha fallado");
     }
 
-    await client.query("REVOKE almendras_order_executor, almendras_order_writer FROM CURRENT_USER");
-    logger.log("Roles de pedidos, catálogo y vista PostgreSQL provisionados en staging con permisos mínimos. Membresías administrativas temporales retiradas; contraseñas no mostradas.");
+    logger.log("Roles de pedidos, catálogo y vista PostgreSQL provisionados en staging con permisos mínimos. Contraseñas no mostradas.");
     return {
       database: "almendras_test",
       writer: { role: ROLE, loginEnabled: true, elevatedPrivileges: false },
