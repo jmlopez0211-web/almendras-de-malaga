@@ -32,7 +32,6 @@ export async function runStagingDiagnostics({ env = process.env, logger = consol
       const result = await client.query(`
         SELECT version, status, checksum_sha256, started_at, applied_at, last_error
         FROM public.staging_migration_audit
-        WHERE version LIKE '003%'
         ORDER BY version
       `);
       audit = result.rows;
@@ -42,7 +41,7 @@ export async function runStagingDiagnostics({ env = process.env, logger = consol
     let migrationRecords = [];
     if (schemaExists.rows[0].exists) {
       const result = await client.query(
-        "SELECT version, description FROM public.schema_migrations WHERE version LIKE '003%' ORDER BY version"
+        "SELECT version, description FROM public.schema_migrations ORDER BY version"
       );
       migrationRecords = result.rows;
     }
