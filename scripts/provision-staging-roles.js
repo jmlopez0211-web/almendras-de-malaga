@@ -130,8 +130,7 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
       throw new Error("La verificación del rol lector exclusivo de la vista ha fallado");
     }
 
-    await client.query("REVOKE almendras_app_test, almendras_app_ro FROM CURRENT_USER");
-    logger.log("Roles de pedidos, catálogo y vista PostgreSQL provisionados en staging con permisos mínimos. Membresías temporales retiradas; contraseñas no mostradas.");
+    logger.log("Roles de pedidos, catálogo y vista PostgreSQL provisionados en staging con permisos mínimos. Contraseñas no mostradas.");
     return {
       database: "almendras_test",
       writer: { role: ROLE, loginEnabled: true, elevatedPrivileges: false },
