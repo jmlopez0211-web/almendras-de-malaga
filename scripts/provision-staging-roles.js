@@ -39,7 +39,7 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
     if (flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole || flags.rolreplication || flags.rolbypassrls) {
       throw new Error("El rol escritor tiene privilegios elevados; no se modificará");
     }
-    const quoted = await client.query("SELECT format('%L',$1) AS literal", [password]);
+    const quoted = await client.query("SELECT format('%L',$1::text) AS literal", [password]);
     await client.query(
       "ALTER ROLE almendras_order_writer WITH LOGIN PASSWORD " + quoted.rows[0].literal +
       " NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
@@ -68,7 +68,7 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
       const memberships = await client.query("SELECT 1 FROM pg_auth_members WHERE member=$1 LIMIT 1", [flags.oid]);
       if (memberships.rowCount) throw new Error("El rol lector de catálogo no puede heredar permisos de otros roles");
     }
-    const quotedReader = await client.query("SELECT format('%L',$1) AS literal", [catalogPassword]);
+    const quotedReader = await client.query("SELECT format('%L',$1::text) AS literal", [catalogPassword]);
     await client.query(
       "ALTER ROLE almendras_app_test WITH LOGIN PASSWORD " + quotedReader.rows[0].literal +
       " NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
