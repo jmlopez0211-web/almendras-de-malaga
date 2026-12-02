@@ -101,7 +101,8 @@ export function createCheckoutApi({
   }
 
   return Object.freeze({
-    async challenge(phone) {
+    async challenge(phone, { consent } = {}) {
+      if (consent !== true) throw new TypeError("Se requiere consentimiento explícito para solicitar el código");
       return send("/api/auth/whatsapp/challenge", {
         method: "POST",
         body: { phone: normalizePhone(phone), consent: true }
