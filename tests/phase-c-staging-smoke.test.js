@@ -1,14 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "../server.js";
+import { triggerPhaseBWorker } from "../scripts/trigger-phase-b-worker.js";
 
 function fakePool() {
   return {
     async connect() {
       return {
         async query(sql) {
-          assert.match(sql,/current_database/);
-          return { rows: [{ database_name: "almendras_test", server_version_num: 160000 }] };
+          if (sql.includes("current_database")) {
+            return { rows: [{ database_name: "almendras_test", server_version_num: 160000 }] };
+          }
+          if (sql.includes("to_regclass")) {
+            return { rows: [{ orders_table: true, outbox_table: true }] };
+          }
+          if (sql.includes("assistant_catalog_snapshot")) {
+            return { rows: [{ product_count: 151 }] };
+          }
+          throw new Error("Consulta de readiness no esperada");
         },
         release() {}
       };
@@ -57,4 +66,30 @@ test("CORS acepta el origen web autorizado", async () => {
     assert.equal(response.headers.get("access-control-allow-origin"),"https://jmlopez0211-web.github.io");
     assert.match(response.headers.get("access-control-allow-credentials"),/true/);
   });
+});
+
+test("el cliente Cron solo llama al worker interno de staging con Bearer token", async () => {
+  let request;
+  const result=await triggerPhaseBWorker({
+    env:{
+      APP_ENV:"staging",
+      STAGING_API_INTERNAL_URL:"http://almendras-staging-api:10000",
+      PHASE_B_WORKER_TOKEN:"ci-token-".padEnd(48,"x")
+    },
+    fetchImpl:async (url,options)=>{
+      request={url,options};
+      return new Response(JSON.stringify({webhooks:{claimed:0},outbox:{claimed:0}}),{status:200});
+    }
+  });
+  assert.equal(request.url,"http://almendras-staging-api:10000/internal/workers/phase-b");
+  assert.match(request.options.headers.Authorization,/^Bearer /);
+  assert.equal(result.webhooks.claimed,0);
+  await assert.rejects(triggerPhaseBWorker({
+    env:{
+      APP_ENV:"staging",
+      STAGING_API_INTERNAL_URL:"https://almendras-de-malaga-assistant.onrender.com",
+      PHASE_B_WORKER_TOKEN:"ci-token-".padEnd(48,"x")
+    },
+    fetchImpl:async()=>{throw new Error("No debe llamar producción")}
+  }),/no identifica staging/);
 });
