@@ -33,7 +33,8 @@ test("PostgreSQL con almendras_app_ro reconstruye los 151 productos y el orden e
     t.skip("APP_DATABASE_URL no está configurada; la prueba PostgreSQL se ejecuta en GitHub Actions");
     return;
   }
-  const client = new Client({ connectionString: process.env.APP_DATABASE_URL });
+  const connectionString = process.env.APP_DATABASE_RO_URL || process.env.APP_DATABASE_URL;
+  const client = new Client({ connectionString });
   await client.connect();
   try {
     const identity = await client.query(`
