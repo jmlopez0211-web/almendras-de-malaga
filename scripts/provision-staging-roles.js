@@ -7,6 +7,8 @@ const { Client } = pg;
 const ROLE = "almendras_order_writer";
 const CATALOG_ROLE = "almendras_app_test";
 const CATALOG_VIEW_ROLE = "almendras_app_ro";
+const API_CATALOG_ROLE = "almendras_api_catalog";
+const API_ORDER_ROLE = "almendras_api_orders";
 
 function requiredPassword(env) {
   const value = env.STAGING_ORDER_WRITER_PASSWORD;
@@ -130,12 +132,72 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
       throw new Error("La verificación del rol lector exclusivo de la vista ha fallado");
     }
 
-    logger.log("Roles de pedidos, catálogo y vista PostgreSQL provisionados en staging con permisos mínimos. Contraseñas no mostradas.");
+    const apiCatalogPassword = env.STAGING_API_CATALOG_PASSWORD;
+    const apiOrderPassword = env.STAGING_API_ORDER_PASSWORD;
+    for (const [name, value, baseRole] of [
+      [API_CATALOG_ROLE, apiCatalogPassword, CATALOG_ROLE],
+      [API_ORDER_ROLE, apiOrderPassword, ROLE]
+    ]) {
+      if (typeof value !== "string" || value.length < 32) {
+        throw new Error(name + " requiere una contraseña de al menos 32 caracteres; longitud recibida: " + (value?.length ?? 0));
+      }
+      const existing = await client.query(
+        "SELECT oid,rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolinherit,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
+        [name]
+      );
+      if (!existing.rowCount) {
+        const quoted = await client.query("SELECT format('%L',$1::text) AS literal", [value]);
+        await client.query(
+          "CREATE ROLE " + name + " LOGIN PASSWORD " + quoted.rows[0].literal +
+          " INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS"
+        );
+      } else {
+        const flags = existing.rows[0];
+        if (!flags.rolcanlogin || !flags.rolinherit || flags.rolsuper || flags.rolcreatedb ||
+            flags.rolcreaterole || flags.rolreplication || flags.rolbypassrls) {
+          throw new Error(name + " existe con atributos no esperados; no se modificará");
+        }
+      }
+      await client.query(
+        "GRANT " + baseRole + " TO " + name + " WITH INHERIT TRUE, SET FALSE"
+      );
+    }
+
+    const apiCatalogCheck = await client.query(
+      "SELECT has_table_privilege($1,'public.products','SELECT') AS can_read_products," +
+      "has_table_privilege($1,'public.assistant_catalog_snapshot','SELECT') AS can_read_snapshot," +
+      "has_table_privilege($1,'public.products','INSERT') AS can_write_products",
+      [API_CATALOG_ROLE]
+    );
+    if (!apiCatalogCheck.rows[0]?.can_read_products || !apiCatalogCheck.rows[0]?.can_read_snapshot ||
+        apiCatalogCheck.rows[0].can_write_products) {
+      throw new Error("La conexión de catálogo API no tiene permisos de solo lectura esperados");
+    }
+    const apiOrderCheck = await client.query(
+      "SELECT count(*)::int AS function_count," +
+      "count(*) FILTER (WHERE has_function_privilege($1,p.oid,'EXECUTE'))::int AS executable_count " +
+      "FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace " +
+      "WHERE n.nspname='public' AND p.proname IN (" +
+      "'create_order_atomic','find_order_by_id','find_order_by_request_key','list_orders_for_customer'," +
+      "'create_web_auth_challenge','verify_web_auth_challenge','resolve_web_session'," +
+      "'enqueue_order_notification','enqueue_whatsapp_reply','claim_notification_outbox'," +
+      "'complete_notification_outbox','fail_notification_outbox'," +
+      "'reconcile_whatsapp_delivery_statuses','record_whatsapp_delivery_status')",
+      [API_ORDER_ROLE]
+    );
+    if (!apiOrderCheck.rows[0]?.function_count ||
+        apiOrderCheck.rows[0].executable_count !== apiOrderCheck.rows[0].function_count) {
+      throw new Error("La conexión de pedidos API no hereda todos los permisos EXECUTE necesarios");
+    }
+
+    logger.log("Roles de pedidos, catálogo, vista y conexiones API de staging provisionados con permisos mínimos. Contraseñas no mostradas.");
     return {
       database: "almendras_test",
       writer: { role: ROLE, loginEnabled: true, elevatedPrivileges: false },
       catalogReader: { role: CATALOG_ROLE, loginEnabled: true, productWritePrivileges: false },
-      catalogViewReader: { role: CATALOG_VIEW_ROLE, loginEnabled: true, baseTableReadPrivileges: false }
+      catalogViewReader: { role: CATALOG_VIEW_ROLE, loginEnabled: true, baseTableReadPrivileges: false },
+      apiCatalog: { role: API_CATALOG_ROLE, loginEnabled: true, productWritePrivileges: false },
+      apiOrders: { role: API_ORDER_ROLE, loginEnabled: true, inheritsWriterFunctions: true }
     };
   } finally {
     if (connected) await client.end();
