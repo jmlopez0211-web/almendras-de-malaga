@@ -11,7 +11,7 @@ test("E2E PostgreSQL: statuses Meta deduplicados, correlacionados y monotónicos
   const admin = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
   const writer = new Pool({ connectionString: process.env.ORDER_WRITER_DATABASE_URL, max: 2 });
   const phone = "+346" + String(randomInt(10000000,100000000));
-  const recipient = phone.replace(/^\\+/,"");
+  const recipient = phone.replace(/^\+/,"");
   const phoneNumberId = "123456789012345";
   const providerMessageId = "wamid.phase-c." + randomUUID();
   const idempotencyKey = "phase-c-status:" + randomUUID();
