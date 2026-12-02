@@ -111,6 +111,22 @@ export async function runStagingDiagnostics({ env = process.env, logger = consol
       }
     }
 
+    let ownerTransferWithSetProbe = { status: "NOT_RUN", detail: null };
+    if (roles.rows.some(role => role.rolname === "almendras_order_executor")) {
+      try {
+        await client.query("BEGIN");
+        await client.query("GRANT almendras_order_executor TO CURRENT_USER WITH SET TRUE");
+        await client.query("CREATE FUNCTION public._almendras_staging_owner_probe() RETURNS integer LANGUAGE sql AS 'SELECT 1'");
+        await client.query("GRANT CREATE ON SCHEMA public TO almendras_order_executor");
+        await client.query("ALTER FUNCTION public._almendras_staging_owner_probe() OWNER TO almendras_order_executor");
+        await client.query("ROLLBACK");
+        ownerTransferWithSetProbe = { status: "PASS_ROLLED_BACK", detail: "La transferencia funciona con SET TRUE" };
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        ownerTransferWithSetProbe = { status: "DENIED", detail: String(error.message || "error").slice(0, 300) };
+      }
+    }
+
     const objects = await client.query(`
       SELECT
         EXISTS (
@@ -143,6 +159,7 @@ export async function runStagingDiagnostics({ env = process.env, logger = consol
       alter_role_probe: alterRoleProbe,
       set_role_probe: setRoleProbe,
       owner_transfer_probe: ownerTransferProbe,
+      owner_transfer_with_set_probe: ownerTransferWithSetProbe,
       migration_003_objects: objects.rows[0]
     };
     logger.log("STAGING_READONLY_DIAGNOSTICS " + JSON.stringify(result));
