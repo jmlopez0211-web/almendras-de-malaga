@@ -1,0 +1,34 @@
+name: Fase B — worker periódico de staging sin coste adicional
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase-b-staging-worker
+  cancel-in-progress: false
+
+jobs:
+  run-staging-worker:
+    if: ${{ secrets.STAGING_API_INTERNAL_URL != '' && secrets.PHASE_B_WORKER_TOKEN != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      APP_ENV: staging
+      STAGING_API_INTERNAL_URL: ${{ secrets.STAGING_API_INTERNAL_URL }}
+      PHASE_B_WORKER_TOKEN: ${{ secrets.PHASE_B_WORKER_TOKEN }}
+    steps:
+      - name: Checkout staging branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/entrega-1.2-postgresql
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Trigger idempotent Phase B worker
+        run: node scripts/trigger-phase-b-worker.js
