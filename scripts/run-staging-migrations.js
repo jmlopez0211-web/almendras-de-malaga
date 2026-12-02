@@ -219,6 +219,9 @@ export async function runStagingMigrations({ env = process.env, logger = console
       if (["003_orders_idempotency_write_boundary", "004_phase_b_identity_outbox", "005_whatsapp_delivery_reconciliation"].includes(migration.version)) {
         await prepareMigration003Roles(client, env);
       }
+      if (migration.version === "005_whatsapp_delivery_reconciliation") {
+        await client.query("GRANT CREATE ON SCHEMA public TO almendras_order_executor");
+      }
       if (migration.version === "003_orders_idempotency_write_boundary") {
         const rolesBlock = /DO \$roles\$[\s\S]*?\$roles\$;/;
         if (!rolesBlock.test(sql)) {
@@ -242,6 +245,9 @@ export async function runStagingMigrations({ env = process.env, logger = console
         );
         assertStagingTarget({ env, connectionString, currentDatabase: verification.rows[0].database_name });
         if (!verification.rows[0].recorded) throw new Error("La migración no registró su versión en schema_migrations");
+        if (migration.version === "005_whatsapp_delivery_reconciliation") {
+          await client.query("REVOKE CREATE ON SCHEMA public FROM almendras_order_executor");
+        }
         await client.query(
           "UPDATE public.staging_migration_audit SET status='applied',applied_at=now(),last_error=NULL WHERE version=$1",
           [migration.version]
@@ -265,6 +271,7 @@ export async function runStagingMigrations({ env = process.env, logger = console
         "SELECT 1 FROM pg_roles WHERE rolname='almendras_order_executor'"
       ).catch(() => ({ rowCount: 0 }));
       if (executorExists.rowCount) {
+        await client.query("REVOKE CREATE ON SCHEMA public FROM almendras_order_executor").catch(() => {});
         await client.query("GRANT almendras_order_executor TO CURRENT_USER WITH SET FALSE").catch(() => {});
       }
     }
