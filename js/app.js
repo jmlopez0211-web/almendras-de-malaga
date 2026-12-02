@@ -446,6 +446,11 @@ try{const savedLanguage=localStorage.getItem('almendrasLanguage');if(savedLangua
  const panel=document.getElementById("webCheckoutPanel");
  const status=document.getElementById("checkoutStatus");
  if(!panel)return;
+ const api=window.almendrasCheckoutApi;
+ if(isStaging&&!api){
+  window.addEventListener("almendras:checkout-api-ready",setupStagingCheckout,{once:true});
+  return;
+ }
 
  function showStatus(message,isError=false){
   if(status){status.textContent=message;status.classList.toggle("error",isError)}
@@ -466,6 +471,15 @@ try{const savedLanguage=localStorage.getItem('almendrasLanguage');if(savedLangua
   panel.hidden=true;
   return;
  }
+ document.body.dataset.appEnv="staging";
+ if(!document.getElementById("stagingSafetyBanner")){
+  const banner=document.createElement("aside");
+  banner.id="stagingSafetyBanner";
+  banner.className="staging-safety-banner";
+  banner.textContent="ENTORNO DE PRUEBAS · No se realizan pedidos comerciales ni pagos reales.";
+  banner.setAttribute("role","status");
+  document.body.prepend(banner);
+ }
  disableCommercialActions();
  panel.hidden=false;
  document.addEventListener("click",event=>{
@@ -485,7 +499,6 @@ try{const savedLanguage=localStorage.getItem('almendrasLanguage');if(savedLangua
  });
  observer.observe(document.documentElement,{childList:true,subtree:true});
 
- const api=window.almendrasCheckoutApi;
  const phoneInput=document.getElementById("checkoutPhone");
  const codeInput=document.getElementById("checkoutOtpCode");
  const otpStep=document.getElementById("checkoutOtpStep");
@@ -495,10 +508,6 @@ try{const savedLanguage=localStorage.getItem('almendrasLanguage');if(savedLangua
  let challengeId=null;
  let verified=false;
  let busy=false;
- if(!api){
-  window.addEventListener("almendras:checkout-api-ready",setupStagingCheckout,{once:true});
-  return;
- }
  async function runButton(button,fn){
   if(busy)return;
   busy=true;
