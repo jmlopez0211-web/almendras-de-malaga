@@ -93,7 +93,7 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
     }
 
     const viewRole = await client.query(
-      "SELECT oid,rolname,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
+      "SELECT oid,rolname,rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
       [CATALOG_VIEW_ROLE]
     );
     const quotedViewReader = await client.query("SELECT format('%L',$1::text) AS literal", [catalogPassword]);
@@ -130,7 +130,8 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
       throw new Error("La verificación del rol lector exclusivo de la vista ha fallado");
     }
 
-    logger.log("Roles de pedidos, catálogo y vista PostgreSQL provisionados en staging con permisos mínimos. Contraseñas no mostradas.");
+    await client.query("REVOKE almendras_app_test, almendras_app_ro FROM CURRENT_USER");
+    logger.log("Roles de pedidos, catálogo y vista PostgreSQL provisionados en staging con permisos mínimos. Membresías temporales retiradas; contraseñas no mostradas.");
     return {
       database: "almendras_test",
       writer: { role: ROLE, loginEnabled: true, elevatedPrivileges: false },
