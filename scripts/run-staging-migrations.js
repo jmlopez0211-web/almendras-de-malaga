@@ -68,7 +68,7 @@ async function prepareMigration003Roles(client, env) {
 
   await client.query("GRANT almendras_order_executor TO CURRENT_USER WITH SET TRUE");
   const membership = await client.query(
-    "SELECT m.set_option FROM pg_auth_members m " +
+    "SELECT bool_or(m.set_option) AS set_option FROM pg_auth_members m " +
     "JOIN pg_roles target ON target.oid=m.roleid " +
     "JOIN pg_roles member ON member.oid=m.member " +
     "WHERE target.rolname='almendras_order_executor' AND member.rolname=current_user"
