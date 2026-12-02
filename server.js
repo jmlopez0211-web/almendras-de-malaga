@@ -264,7 +264,8 @@ async function runPhaseBWorker(deps={}) {
    fetchImpl:deps.fetchImpl||fetch
   });
  }
- const deliveryStatusesReconciled=await reconcileWhatsAppDeliveryStatuses(pool,100);\n return {webhooks:processResult,outbox:outboxResult,deliveryStatusesReconciled};
+ const deliveryStatusesReconciled=await reconcileWhatsAppDeliveryStatuses(pool,100);
+ return {webhooks:processResult,outbox:outboxResult,deliveryStatusesReconciled};
 }
 function constantTimeTokenMatch(expected,provided) {
  if(typeof expected!=="string"||!expected||typeof provided!=="string")return false;
