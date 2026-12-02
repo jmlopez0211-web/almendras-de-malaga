@@ -44,7 +44,7 @@ export async function finishWhatsAppEvent(pool,{eventId,workerId,outcome,error=n
 export async function enqueueWhatsAppReply(pool,{eventId,conversationId,phoneNumberId,recipientE164,body}) {
   const result=await pool.query(
     "SELECT public.enqueue_whatsapp_reply($1::uuid,$2::uuid,$3,$4,$5) AS outbox_id",
-    [eventId,conversationId,phoneNumberId,String(recipientE164).replace(/^\\+/,""),body]
+    [eventId,conversationId,phoneNumberId,String(recipientE164).replace(/^\+/,""),body]
   );
   return result.rows[0]?.outbox_id;
 }
