@@ -196,6 +196,14 @@ export async function runStagingMigrations({ env = process.env, logger = console
     logger.log(JSON.stringify({ environment: "staging", database: "almendras_test", migrations: applied }, null, 2));
     return applied;
   } finally {
+    if (connected) {
+      for (const roleName of ["almendras_order_executor", "almendras_order_writer"]) {
+        const exists = await client.query("SELECT 1 FROM pg_roles WHERE rolname=$1", [roleName]).catch(() => ({ rowCount: 0 }));
+        if (exists.rowCount) {
+          await client.query("REVOKE " + roleName + " FROM CURRENT_USER").catch(() => {});
+        }
+      }
+    }
     if (locked) await client.query("SELECT pg_advisory_unlock($1::int, $2::int)", [LOCK_NAMESPACE, LOCK_ID]).catch(() => {});
     if (connected) await client.end();
   }
