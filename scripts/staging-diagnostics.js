@@ -113,6 +113,8 @@ export async function runStagingDiagnostics({ env = process.env, logger = consol
       schema_migrations_exists: schemaExists.rows[0].exists,
       migration_003_schema_records: migrationRecords,
       staging_roles: roles.rows,
+      current_user_role_memberships: membership.rows,
+      alter_role_probe: alterRoleProbe,
       migration_003_objects: objects.rows[0]
     };
     logger.log("STAGING_READONLY_DIAGNOSTICS " + JSON.stringify(result));
