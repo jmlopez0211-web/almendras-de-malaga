@@ -42,6 +42,7 @@ jobs:
       STAGING_CATALOG_READER_PASSWORD: ci-only-staging-reader-password-0123456789-abcdefgh
       DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/almendras_test
       APP_DATABASE_URL: postgresql://almendras_app_test:ci-only-staging-reader-password-0123456789-abcdefgh@127.0.0.1:5432/almendras_test
+      APP_DATABASE_RO_URL: postgresql://almendras_app_ro:ci-only-staging-reader-password-0123456789-abcdefgh@127.0.0.1:5432/almendras_test
       ORDER_DATABASE_URL: postgresql://almendras_order_writer:ci-only-staging-writer-password-0123456789-abcdefgh@127.0.0.1:5432/almendras_test
       ORDER_WRITER_DATABASE_URL: postgresql://almendras_order_writer:ci-only-staging-writer-password-0123456789-abcdefgh@127.0.0.1:5432/almendras_test
 
