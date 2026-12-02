@@ -5,6 +5,7 @@ import { assertStagingEnvironment, assertStagingTarget } from "./staging-safety.
 
 const { Client } = pg;
 const ROLE = "almendras_order_writer";
+const CATALOG_ROLE = "almendras_app_test";
 
 function requiredPassword(env) {
   const value = env.STAGING_ORDER_WRITER_PASSWORD;
@@ -17,6 +18,10 @@ function requiredPassword(env) {
 export async function provisionStagingRoles({ env = process.env, logger = console } = {}) {
   assertStagingEnvironment(env);
   const password = requiredPassword(env);
+  const catalogPassword = env.STAGING_CATALOG_READER_PASSWORD;
+  if (typeof catalogPassword !== "string" || catalogPassword.length < 40) {
+    throw new Error("STAGING_CATALOG_READER_PASSWORD debe contener al menos 40 caracteres");
+  }
   const connectionString = env.STAGING_DATABASE_URL;
   const client = new Client({ connectionString, application_name: "almendras-staging-role-provisioner" });
   let connected = false;
@@ -48,8 +53,56 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
         actual.rolinherit || actual.rolreplication || actual.rolbypassrls) {
       throw new Error("La verificación del rol escritor de staging ha fallado");
     }
-    logger.log("Rol almendras_order_writer provisionado en staging con permisos mínimos. Contraseña no mostrada.");
-    return { role: ROLE, database: "almendras_test", loginEnabled: true, elevatedPrivileges: false };
+
+    const reader = await client.query(
+      "SELECT oid,rolname,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
+      [CATALOG_ROLE]
+    );
+    if (!reader.rowCount) {
+      await client.query("CREATE ROLE almendras_app_test NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS");
+    } else {
+      const flags = reader.rows[0];
+      if (flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole || flags.rolreplication || flags.rolbypassrls) {
+        throw new Error("El rol lector de catálogo tiene privilegios elevados; no se modificará");
+      }
+      const memberships = await client.query("SELECT 1 FROM pg_auth_members WHERE member=$1 LIMIT 1", [flags.oid]);
+      if (memberships.rowCount) throw new Error("El rol lector de catálogo no puede heredar permisos de otros roles");
+    }
+    const quotedReader = await client.query("SELECT format('%L',$1) AS literal", [catalogPassword]);
+    await client.query(
+      "ALTER ROLE almendras_app_test WITH LOGIN PASSWORD " + quotedReader.rows[0].literal +
+      " NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
+    );
+    await client.query("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM almendras_app_test");
+    await client.query("REVOKE ALL ON SCHEMA public FROM almendras_app_test");
+    await client.query("GRANT USAGE ON SCHEMA public TO almendras_app_test");
+    await client.query("GRANT CONNECT ON DATABASE almendras_test TO almendras_app_test");
+    await client.query("GRANT SELECT ON public.products,public.assistant_catalog_snapshot TO almendras_app_test");
+    const verifyReader = await client.query(
+      "SELECT r.rolcanlogin,r.rolsuper,r.rolcreatedb,r.rolcreaterole,r.rolinherit,r.rolreplication,r.rolbypassrls," +
+      "has_table_privilege(r.oid,'public.products','SELECT') AS can_select_products," +
+      "has_table_privilege(r.oid,'public.products','INSERT') AS can_insert_products," +
+      "has_table_privilege(r.oid,'public.products','UPDATE') AS can_update_products," +
+      "has_table_privilege(r.oid,'public.products','DELETE') AS can_delete_products," +
+      "has_table_privilege(r.oid,'public.products','TRUNCATE') AS can_truncate_products," +
+      "has_table_privilege(r.oid,'public.assistant_catalog_snapshot','SELECT') AS can_read_snapshot " +
+      "FROM pg_roles r WHERE r.rolname=$1",
+      [CATALOG_ROLE]
+    );
+    const readFlags = verifyReader.rows[0];
+    if (!readFlags?.rolcanlogin || readFlags.rolsuper || readFlags.rolcreatedb || readFlags.rolcreaterole ||
+        readFlags.rolinherit || readFlags.rolreplication || readFlags.rolbypassrls ||
+        !readFlags.can_select_products || !readFlags.can_read_snapshot ||
+        readFlags.can_insert_products || readFlags.can_update_products || readFlags.can_delete_products || readFlags.can_truncate_products) {
+      throw new Error("La verificación del rol lector de catálogo ha fallado");
+    }
+
+    logger.log("Roles almendras_order_writer y almendras_app_test provisionados en staging con permisos mínimos. Contraseñas no mostradas.");
+    return {
+      database: "almendras_test",
+      writer: { role: ROLE, loginEnabled: true, elevatedPrivileges: false },
+      catalogReader: { role: CATALOG_ROLE, loginEnabled: true, productWritePrivileges: false }
+    };
   } finally {
     if (connected) await client.end();
   }
