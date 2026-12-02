@@ -46,7 +46,7 @@ export async function processWhatsAppQueue({
           });
         }else{
           if(typeof aiReply!=="function")throw new Error("El asistente de WhatsApp no está disponible");
-          const key="wa:"+data.phone_e164.replace(/^\\+/,"");
+          const key="wa:"+data.phone_e164.replace(/^\+/,"");
           const history=getHistory(key);
           const message=String(data.body).trim().slice(0,2000);
           const answer=await aiReply(history,message,"whatsapp");
