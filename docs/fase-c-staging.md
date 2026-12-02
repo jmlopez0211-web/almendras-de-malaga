@@ -57,7 +57,7 @@ Variables necesarias en ese proceso temporal:
 - `STAGING_DATABASE_URL`: URL interna exclusiva de staging.
 - `STAGING_DATABASE_HOST_ALLOWLIST`: hostname interno exacto, sin comodines.
 - `STAGING_ORDER_WRITER_PASSWORD`: contraseña aleatoria de al menos 40 caracteres.
-- `STAGING_CATALOG_READER_PASSWORD`: contraseña distinta, aleatoria y de al menos 40 caracteres.
+- `STAGING_CATALOG_READER_PASSWORD`: contraseña distinta, aleatoria y de al menos 40 caracteres. Se provisiona para dos perfiles de solo lectura separados: `almendras_app_test` (lectura de catálogo operativo) y `almendras_app_ro` (solo lectura de la vista de equivalencia).
 
 Comandos, en este orden:
 
@@ -70,7 +70,7 @@ npm run staging:catalog:import
 
 El ejecutor comprueba entorno, URL PostgreSQL, hostname autorizado y `current_database() = almendras_test`. Si alguno no coincide, aborta. Ejecuta 001–005 en orden y registra huella SHA-256/estado. Un estado `failed` o `applying` no se repite automáticamente: primero debe revisarse PostgreSQL y el registro de migraciones.
 
-La conexión del backend debe usar exclusivamente el usuario escritor provisionado. No copiar los permisos administrativos del usuario migrador al backend.
+La API usa `almendras_app_test` en `DATABASE_URL` y `almendras_order_writer` en `ORDER_DATABASE_URL`. El rol histórico `almendras_app_ro` se reserva a la prueba de equivalencia del snapshot y no se usa como conexión del backend. No copiar los permisos administrativos del usuario migrador al backend.
 
 ## 4. Crear frontend staging
 
