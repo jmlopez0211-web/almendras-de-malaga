@@ -48,3 +48,59 @@ export async function enqueueWhatsAppReply(pool,{eventId,conversationId,phoneNum
   );
   return result.rows[0]?.outbox_id;
 }
+
+
+function stableJson(value) {
+  if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    return "{" + Object.keys(value).sort().map(key => JSON.stringify(key) + ":" + stableJson(value[key])).join(",") + "}";
+  }
+  return JSON.stringify(value);
+}
+
+export async function persistWhatsAppStatuses(pool, payload) {
+  if (!pool || typeof pool.query !== "function") throw new TypeError("Se requiere un pool PostgreSQL");
+  if (!payload || !Array.isArray(payload.entry)) throw new TypeError("Webhook WhatsApp no válido");
+  const persisted = [];
+  for (const entry of payload.entry) for (const change of entry.changes || []) {
+    const value = change.value || {};
+    const phoneNumberId = String(value.metadata?.phone_number_id || "");
+    if (!/^[0-9]{5,30}$/.test(phoneNumberId)) continue;
+    for (const status of value.statuses || []) {
+      if (!status || typeof status !== "object") continue;
+      const providerMessageId = String(status.id || "");
+      const recipient = String(status.recipient_id || "");
+      const state = String(status.status || "");
+      const timestampNumber = Number(status.timestamp);
+      if (!providerMessageId || !["sent","delivered","read","failed"].includes(state) ||
+          !Number.isSafeInteger(timestampNumber) || timestampNumber <= 0) {
+        throw new TypeError("Evento status de WhatsApp no válido");
+      }
+      const recipientE164 = toE164(recipient);
+      const eventPayload = {
+        id: providerMessageId,
+        recipient_id: recipient,
+        status: state,
+        timestamp: String(status.timestamp),
+        ...(Array.isArray(status.errors) ? { errors: status.errors } : {}),
+        ...(status.conversation ? { conversation: status.conversation } : {}),
+        ...(status.pricing ? { pricing: status.pricing } : {})
+      };
+      const payloadHash = sha256(phoneNumberId + "|" + stableJson(eventPayload));
+      const timestamp = new Date(timestampNumber * 1000).toISOString();
+      const result = await pool.query(
+        "SELECT * FROM public.record_whatsapp_delivery_status($1,$2,$3,$4,$5::timestamptz,$6,$7::jsonb)",
+        [phoneNumberId, providerMessageId, recipientE164, state, timestamp, payloadHash, JSON.stringify(eventPayload)]
+      );
+      if (result.rows[0]) persisted.push(result.rows[0]);
+    }
+  }
+  return persisted;
+}
+
+export async function reconcileWhatsAppDeliveryStatuses(pool, limit = 100) {
+  if (!pool || typeof pool.query !== "function") throw new TypeError("Se requiere un pool PostgreSQL");
+  const safeLimit = Number.isSafeInteger(limit) ? Math.min(500, Math.max(1, limit)) : 100;
+  const result = await pool.query("SELECT public.reconcile_whatsapp_delivery_statuses($1)::int AS reconciled", [safeLimit]);
+  return Number(result.rows[0]?.reconciled || 0);
+}
