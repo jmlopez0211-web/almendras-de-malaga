@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { persistWhatsAppStatuses, reconcileWhatsAppDeliveryStatuses } from "../services/whatsappWebhookService.js";
+import { enqueueWhatsAppReply, persistWhatsAppStatuses, reconcileWhatsAppDeliveryStatuses } from "../services/whatsappWebhookService.js";
 
 function fakePool(rows = [{ event_id: "event-1", inserted: true, matched: false }]) {
   const calls = [];
@@ -70,4 +70,16 @@ test("concilia estados no asociados a un mensaje todavía", async () => {
   assert.equal(await reconcileWhatsAppDeliveryStatuses(pool, 20), 2);
   assert.match(pool.calls[0].sql, /reconcile_whatsapp_delivery_statuses/);
   assert.deepEqual(pool.calls[0].params, [20]);
+});
+
+test("encola respuestas salientes con destinatario en dígitos sin prefijo", async () => {
+  const pool = fakePool([{ outbox_id: "outbox-1" }]);
+  await enqueueWhatsAppReply(pool, {
+    eventId: "123e4567-e89b-42d3-a456-426614174000",
+    conversationId: "123e4567-e89b-42d3-a456-426614174001",
+    phoneNumberId: "123456789012345",
+    recipientE164: "+34600000000",
+    body: "Respuesta de prueba"
+  });
+  assert.equal(pool.calls[0].params[3], "34600000000");
 });
