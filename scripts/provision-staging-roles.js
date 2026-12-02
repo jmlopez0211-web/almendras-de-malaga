@@ -37,7 +37,7 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
     logger.log("STAGING_DATABASE_TARGET " + JSON.stringify({
       host: databaseTarget.hostname,
       port: databaseTarget.port || "5432",
-      database: databaseTarget.pathname.replace(/^\\//, "")
+      database: databaseTarget.pathname.startsWith("/") ? databaseTarget.pathname.slice(1) : databaseTarget.pathname
     }));
     const role = await client.query(
       "SELECT rolname,rolcanlogin,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
