@@ -6,6 +6,7 @@ import { assertStagingEnvironment, assertStagingTarget } from "./staging-safety.
 const { Client } = pg;
 const ROLE = "almendras_order_writer";
 const CATALOG_ROLE = "almendras_app_test";
+const CATALOG_VIEW_ROLE = "almendras_app_ro";
 
 function requiredPassword(env) {
   const value = env.STAGING_ORDER_WRITER_PASSWORD;
@@ -97,11 +98,51 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
       throw new Error("La verificación del rol lector de catálogo ha fallado");
     }
 
-    logger.log("Roles almendras_order_writer y almendras_app_test provisionados en staging con permisos mínimos. Contraseñas no mostradas.");
+    const viewRole = await client.query(
+      "SELECT oid,rolname,rolsuper,rolcreatedb,rolcreaterole,rolreplication,rolbypassrls FROM pg_roles WHERE rolname=$1",
+      [CATALOG_VIEW_ROLE]
+    );
+    if (!viewRole.rowCount) {
+      await client.query("CREATE ROLE almendras_app_ro NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS");
+    } else {
+      const flags = viewRole.rows[0];
+      if (flags.rolsuper || flags.rolcreatedb || flags.rolcreaterole || flags.rolreplication || flags.rolbypassrls) {
+        throw new Error("El rol lector de la vista PostgreSQL tiene privilegios elevados; no se modificará");
+      }
+      const memberships = await client.query("SELECT 1 FROM pg_auth_members WHERE member=$1 LIMIT 1", [flags.oid]);
+      if (memberships.rowCount) throw new Error("El rol lector de la vista no puede heredar permisos de otros roles");
+    }
+    const quotedViewReader = await client.query("SELECT format('%L',$1::text) AS literal", [catalogPassword]);
+    await client.query(
+      "ALTER ROLE almendras_app_ro WITH LOGIN PASSWORD " + quotedViewReader.rows[0].literal +
+      " NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS"
+    );
+    await client.query("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM almendras_app_ro");
+    await client.query("REVOKE ALL ON SCHEMA public FROM almendras_app_ro");
+    await client.query("GRANT USAGE ON SCHEMA public TO almendras_app_ro");
+    await client.query("GRANT CONNECT ON DATABASE almendras_test TO almendras_app_ro");
+    await client.query("GRANT SELECT ON public.assistant_catalog_snapshot TO almendras_app_ro");
+    const verifyViewReader = await client.query(
+      "SELECT r.rolcanlogin,r.rolsuper,r.rolcreatedb,r.rolcreaterole,r.rolinherit,r.rolreplication,r.rolbypassrls," +
+      "has_table_privilege(r.oid,'public.assistant_catalog_snapshot','SELECT') AS can_read_snapshot," +
+      "has_table_privilege(r.oid,'public.products','SELECT') AS can_read_products," +
+      "has_table_privilege(r.oid,'public.product_revisions','SELECT') AS can_read_revisions " +
+      "FROM pg_roles r WHERE r.rolname=$1",
+      [CATALOG_VIEW_ROLE]
+    );
+    const viewFlags = verifyViewReader.rows[0];
+    if (!viewFlags?.rolcanlogin || viewFlags.rolsuper || viewFlags.rolcreatedb || viewFlags.rolcreaterole ||
+        viewFlags.rolinherit || viewFlags.rolreplication || viewFlags.rolbypassrls ||
+        !viewFlags.can_read_snapshot || viewFlags.can_read_products || viewFlags.can_read_revisions) {
+      throw new Error("La verificación del rol lector exclusivo de la vista ha fallado");
+    }
+
+    logger.log("Roles de pedidos, catálogo y vista PostgreSQL provisionados en staging con permisos mínimos. Contraseñas no mostradas.");
     return {
       database: "almendras_test",
       writer: { role: ROLE, loginEnabled: true, elevatedPrivileges: false },
-      catalogReader: { role: CATALOG_ROLE, loginEnabled: true, productWritePrivileges: false }
+      catalogReader: { role: CATALOG_ROLE, loginEnabled: true, productWritePrivileges: false },
+      catalogViewReader: { role: CATALOG_VIEW_ROLE, loginEnabled: true, baseTableReadPrivileges: false }
     };
   } finally {
     if (connected) await client.end();
