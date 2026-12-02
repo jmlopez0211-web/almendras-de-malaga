@@ -59,7 +59,7 @@ function stableJson(value) {
 }
 
 export async function persistWhatsAppStatuses(pool, payload) {
-  if (!pool || typeof pool.query !== "function") throw new TypeError("Se requiere un pool PostgreSQL");
+  if (!pool) throw new TypeError("Se requiere un pool PostgreSQL");
   if (!payload || !Array.isArray(payload.entry)) throw new TypeError("Webhook WhatsApp no válido");
   const persisted = [];
   for (const entry of payload.entry) for (const change of entry.changes || []) {
@@ -88,6 +88,7 @@ export async function persistWhatsAppStatuses(pool, payload) {
       };
       const payloadHash = sha256(phoneNumberId + "|" + stableJson(eventPayload));
       const timestamp = new Date(timestampNumber * 1000).toISOString();
+      if (typeof pool.query !== "function") throw new TypeError("El pool PostgreSQL debe admitir query() para persistir statuses");
       const result = await pool.query(
         "SELECT * FROM public.record_whatsapp_delivery_status($1,$2,$3,$4,$5::timestamptz,$6,$7::jsonb)",
         [phoneNumberId, providerMessageId, recipientE164, state, timestamp, payloadHash, JSON.stringify(eventPayload)]
