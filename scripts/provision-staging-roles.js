@@ -151,7 +151,9 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  provisionStagingRoles().catch(error => {
+  if (process.env.STAGING_DIAGNOSTICS_ONLY === "true") {
+    console.log("STAGING_DIAGNOSTICS_ONLY=true: se omite el provisionamiento de roles.");
+  } else provisionStagingRoles().catch(error => {
     console.error("Provisionamiento staging abortado:", error.message);
     process.exitCode = 1;
   });
