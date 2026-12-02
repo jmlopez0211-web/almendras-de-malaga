@@ -35,6 +35,8 @@ jobs:
       APP_ENV: staging
       NODE_ENV: production
       CATALOG_SOURCE: postgres
+      STAGING_API_BASE_URL: https://almendras-staging-api.onrender.com
+      STAGING_FRONTEND_URL: https://almendras-staging-web.onrender.com
       ALLOWED_ORIGINS: https://almendras-staging-web.onrender.com,https://jmlopez0211-web.github.io
       STAGING_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/almendras_test
       STAGING_DATABASE_HOST_ALLOWLIST: 127.0.0.1
