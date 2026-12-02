@@ -76,7 +76,8 @@ export async function persistWhatsAppStatuses(pool, payload) {
           !Number.isSafeInteger(timestampNumber) || timestampNumber <= 0) {
         throw new TypeError("Evento status de WhatsApp no válido");
       }
-      const recipientE164 = toE164(recipient);
+      if (!/^[1-9][0-9]{7,14}$/.test(recipient)) throw new TypeError("El recipient_id de Meta no tiene formato válido");
+      const recipientDigits = recipient;
       const eventPayload = {
         id: providerMessageId,
         recipient_id: recipient,
@@ -91,7 +92,7 @@ export async function persistWhatsAppStatuses(pool, payload) {
       if (typeof pool.query !== "function") throw new TypeError("El pool PostgreSQL debe admitir query() para persistir statuses");
       const result = await pool.query(
         "SELECT * FROM public.record_whatsapp_delivery_status($1,$2,$3,$4,$5::timestamptz,$6,$7::jsonb)",
-        [phoneNumberId, providerMessageId, recipientE164, state, timestamp, payloadHash, JSON.stringify(eventPayload)]
+        [phoneNumberId, providerMessageId, recipientDigits, state, timestamp, payloadHash, JSON.stringify(eventPayload)]
       );
       if (result.rows[0]) persisted.push(result.rows[0]);
     }
