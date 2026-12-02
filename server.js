@@ -8,7 +8,7 @@ import { loadAssistantCatalog, resolveCatalogSource } from "./services/assistant
 import { createWebAuthChallenge, verifyWebAuthChallenge, resolveWebSession } from "./services/customerIdentityService.js";
 import { createCustomerOrder, getCustomerOrder, listCustomerOrders } from "./services/orderService.js";
 import { dispatchNotificationOutbox } from "./services/outboxService.js";
-import { persistWhatsAppWebhook } from "./services/whatsappWebhookService.js";
+import { persistWhatsAppWebhook, persistWhatsAppStatuses, reconcileWhatsAppDeliveryStatuses } from "./services/whatsappWebhookService.js";
 import { processWhatsAppQueue } from "./services/whatsappQueueProcessor.js";
 
 const PORT=Number(process.env.PORT||3000);
@@ -264,7 +264,7 @@ async function runPhaseBWorker(deps={}) {
    fetchImpl:deps.fetchImpl||fetch
   });
  }
- return {webhooks:processResult,outbox:outboxResult};
+ const deliveryStatusesReconciled=await reconcileWhatsAppDeliveryStatuses(pool,100);\n return {webhooks:processResult,outbox:outboxResult,deliveryStatusesReconciled};
 }
 function constantTimeTokenMatch(expected,provided) {
  if(typeof expected!=="string"||!expected||typeof provided!=="string")return false;
@@ -427,8 +427,18 @@ async function handleReadiness(res,deps={}) {
    const payload=parseJson(raw);
    if(!payload||typeof payload!=="object"||!Array.isArray(payload.entry))return send(res,400,{error:"Webhook inválido"});
    const persistWebhook=deps.persistWhatsAppWebhook || persistWhatsAppWebhook;
-   const persisted=await persistWebhook(getPhaseBPool(deps),payload);
-   send(res,200,{received:true,persisted:persisted.filter(item=>item.inserted).length,duplicates:persisted.filter(item=>!item.inserted).length});
+   const webhookPool=getPhaseBPool(deps);
+   const persisted=await persistWebhook(webhookPool,payload);
+   const persistStatuses=deps.persistWhatsAppStatuses||persistWhatsAppStatuses;
+   const statuses=await persistStatuses(webhookPool,payload);
+   send(res,200,{
+    received:true,
+    persisted:persisted.filter(item=>item.inserted).length,
+    duplicates:persisted.filter(item=>!item.inserted).length,
+    statusesPersisted:statuses.filter(item=>item.inserted).length,
+    statusesDuplicates:statuses.filter(item=>!item.inserted).length,
+    statusesMatched:statuses.filter(item=>item.matched).length
+   });
    // The database event is committed before HTTP 200; post-ack work is retriable.
    const worker=deps.phaseBWorker || runPhaseBWorker;
    queueMicrotask(()=>worker(deps).catch(error=>console.error("WhatsApp durable worker:",error.message)));
