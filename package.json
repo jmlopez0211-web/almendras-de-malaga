@@ -22,7 +22,7 @@
     "staging:roles": "node scripts/provision-staging-roles.js",
     "staging:catalog:import": "node scripts/import-catalog.js --apply --staging --expect-database almendras_test",
     "staging:worker:once": "node scripts/trigger-phase-b-worker.js",
-    "test:phase-c": "node --test tests/staging-migration-guard.test.js tests/checkoutApi.test.js tests/whatsapp-delivery-reconciliation.test.js tests/phase-c-staging-smoke.test.js tests/phase-c-staging-e2e.test.js"
+    "test:phase-c": "node --test tests/staging-migration-guard.test.js tests/checkoutApi.test.js tests/whatsapp-delivery-reconciliation.test.js tests/whatsapp-queue-processor.test.js tests/phase-c-staging-smoke.test.js tests/phase-c-staging-e2e.test.js"
   },
   "engines": {
     "node": ">=20"
