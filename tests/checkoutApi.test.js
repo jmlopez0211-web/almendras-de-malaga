@@ -24,7 +24,7 @@ test("challenge y verify envían consentimiento, teléfono y credenciales de coo
         : { ok: true }), { status: 200 });
     }
   });
-  await api.challenge("+34 600 000 000");
+  await api.challenge("+34 600 000 000", { consent: true });
   await api.verify({
     challengeId: "123e4567-e89b-42d3-a456-426614174000",
     phone: "+34600000000",
@@ -37,6 +37,15 @@ test("challenge y verify envían consentimiento, teléfono y credenciales de coo
     phone: "+34600000000",
     code: "123456"
   });
+});
+
+test("challenge rechaza la solicitud si no existe consentimiento explícito", async () => {
+  const api = createCheckoutApi({
+    apiBase: "https://almendras-staging-api.onrender.com",
+    storage: memoryStorage(),
+    fetchImpl: async () => { throw new Error("No debe llamar a la API"); }
+  });
+  await assert.rejects(api.challenge("+34600000000"), /consentimiento explícito/);
 });
 
 test("session devuelve estado no autenticado para HTTP 401", async () => {
