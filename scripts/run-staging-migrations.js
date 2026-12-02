@@ -78,33 +78,66 @@ async function prepareMigration003Roles(client, env) {
   }
 }
 
-async function recoverRolledBackMigration003(client, migrationVersion) {
-  if (migrationVersion !== "003_orders_idempotency_write_boundary") return false;
-  const state = await client.query(`
-    SELECT
-      EXISTS(SELECT 1 FROM public.schema_migrations WHERE version=$1) AS recorded,
-      EXISTS(SELECT 1 FROM information_schema.columns
-        WHERE table_schema='public' AND table_name='orders'
-          AND column_name='request_payload_sha256') AS hash_column,
-      EXISTS(SELECT 1 FROM pg_constraint
-        WHERE conrelid='public.orders'::regclass
-          AND conname='orders_request_payload_sha256_format') AS hash_constraint,
-      EXISTS(SELECT 1 FROM pg_roles
-        WHERE rolname IN ('almendras_order_executor','almendras_order_writer')
-          AND (rolcanlogin AND rolname='almendras_order_executor'
-            OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
-      ) AS unsafe_roles,
-      (SELECT count(*)::int FROM pg_proc p
-        JOIN pg_namespace n ON n.oid=p.pronamespace
-        WHERE n.nspname='public'
-          AND p.proname IN ('create_order_atomic','find_order_by_id',
-            'find_order_by_request_key','list_orders_for_customer')) AS function_count
-  `, [migrationVersion]);
-  const s = state.rows[0];
-  if (s.recorded || s.hash_column || s.hash_constraint || s.unsafe_roles || s.function_count !== 0) {
-    throw new Error("La migración 003 tiene objetos o registro parcial; se requiere revisión manual y no se limpiará su auditoría");
+async function recoverRolledBackMigration(client, migrationVersion) {
+  const versions = {
+    "003_orders_idempotency_write_boundary": "003",
+    "004_phase_b_identity_outbox": "004",
+    "005_whatsapp_delivery_reconciliation": "005"
+  };
+  const kind = versions[migrationVersion];
+  if (!kind) return false;
+  const recorded = await client.query("SELECT 1 FROM public.schema_migrations WHERE version=$1", [migrationVersion]);
+  if (recorded.rowCount) return false;
+
+  let state;
+  if (kind === "003") {
+    state = await client.query(`
+      SELECT
+        EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='public'
+          AND table_name='orders' AND column_name='request_payload_sha256') AS object_a,
+        EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='public.orders'::regclass
+          AND conname='orders_request_payload_sha256_format') AS object_b,
+        (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+          WHERE n.nspname='public' AND p.proname IN
+          ('create_order_atomic','find_order_by_id','find_order_by_request_key','list_orders_for_customer')) AS function_count,
+        EXISTS(SELECT 1 FROM pg_roles WHERE rolname='almendras_order_executor'
+          AND (rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) AS unsafe_executor,
+        EXISTS(SELECT 1 FROM pg_roles WHERE rolname='almendras_order_writer'
+          AND (NOT rolcanlogin OR rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)) AS unsafe_writer
+    `);
+    const s=state.rows[0];
+    if(s.object_a||s.object_b||s.function_count!==0||s.unsafe_executor||s.unsafe_writer)return false;
+  } else if (kind === "004") {
+    state = await client.query(`
+      SELECT
+        to_regclass('public.web_auth_challenges') IS NOT NULL AS object_a,
+        to_regclass('public.web_sessions') IS NOT NULL AS object_b,
+        to_regclass('public.notification_outbox') IS NOT NULL AS object_c,
+        (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+          WHERE n.nspname='public' AND p.proname IN (
+            'resolve_whatsapp_customer','ensure_whatsapp_conversation','register_whatsapp_inbound',
+            'claim_whatsapp_events','finish_whatsapp_event','create_web_auth_challenge',
+            'verify_web_auth_challenge','resolve_web_session','enqueue_order_notification',
+            'enqueue_whatsapp_reply','claim_notification_outbox','complete_notification_outbox',
+            'fail_notification_outbox'
+          )) AS function_count
+    `);
+    const s=state.rows[0];
+    if(s.object_a||s.object_b||s.object_c||s.function_count!==0)return false;
+  } else {
+    state = await client.query(`
+      SELECT to_regclass('public.whatsapp_delivery_status_events') IS NOT NULL AS object_a,
+        (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+          WHERE n.nspname='public' AND p.proname IN
+          ('reconcile_whatsapp_delivery_statuses','record_whatsapp_delivery_status')) AS function_count
+    `);
+    const s=state.rows[0];
+    if(s.object_a||s.function_count!==0)return false;
   }
-  await client.query("DELETE FROM public.staging_migration_audit WHERE version=$1 AND status='applying'", [migrationVersion]);
+  await client.query(
+    "DELETE FROM public.staging_migration_audit WHERE version=$1 AND status IN ('applying','failed')",
+    [migrationVersion]
+  );
   return true;
 }
 
@@ -164,13 +197,12 @@ export async function runStagingMigrations({ env = process.env, logger = console
         if (String(prior.checksum_sha256).trim() !== checksum) {
           throw new Error("Checksum distinto para " + migration.version + "; requiere revisión manual");
         }
-        if (prior.status === "applying" && !isApplied) {
-          const recovered = await recoverRolledBackMigration003(client, migration.version);
+        if ((prior.status === "applying" || prior.status === "failed") && !isApplied) {
+          const recovered = await recoverRolledBackMigration(client, migration.version);
           if (!recovered) {
-            throw new Error("Migración " + migration.version + " quedó en estado applying; no se repetirá automáticamente");
+            throw new Error("Migración " + migration.version + " quedó en estado " + prior.status +
+              " y presenta objetos o registro parcial; requiere revisión manual");
           }
-        } else if (prior.status === "failed" && !isApplied) {
-          throw new Error("Migración " + migration.version + " quedó en estado failed; requiere revisión manual");
         }
       }
 
