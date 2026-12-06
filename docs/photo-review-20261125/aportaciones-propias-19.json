@@ -212,9 +212,10 @@
         1535,
         1536
       ],
-      "identificacion": "macadamiaTostadaSal",
-      "estado": "Identificación y variante confirmadas por el propietario; fotografía integrada en el catálogo",
-      "producto_id": "macadamiaTostadaSal"
+      "identificacion": "macadamiaTostadaSinSal",
+      "estado": "Identificación y variante confirmadas por el propietario; fotografía integrada en la ficha correcta del catálogo",
+      "producto_id": "macadamiaTostadaSinSal",
+      "producto": "Macadamia tostada sin sal"
     },
     {
       "numero": 17,
