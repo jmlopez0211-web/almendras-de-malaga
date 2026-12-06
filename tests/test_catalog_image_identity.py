@@ -47,6 +47,13 @@ class TestCatalogImageIdentity(unittest.TestCase):
         duplicates = {digest: names for digest, names in by_hash.items() if len(names) > 1}
         self.assertEqual(duplicates, {}, "Duplicate product image files detected")
 
+    def test_photo_16_manifest_matches_owner_confirmed_unsalted_macadamia(self):
+        manifest_path = ROOT / "docs" / "photo-review-20261125" / "aportaciones-propias-19.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        photo = next(item for item in manifest["fotografias"] if item["numero"] == 16)
+        self.assertEqual(photo["producto_id"], "macadamiaTostadaSinSal")
+        self.assertEqual(photo["identificacion"], "macadamiaTostadaSinSal")
+
     def test_owner_confirmed_photo_16_is_only_assigned_to_unsalted_macadamia(self):
         products = read_catalog()
         self.assertEqual(
