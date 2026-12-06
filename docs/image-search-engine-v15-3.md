@@ -12,7 +12,7 @@ V15.3 añade una evaluación técnica orientativa de calidad visual a cada candi
 - No modifica el catálogo, no sustituye imágenes existentes, no aprueba candidatas y no publica.
 
 ## Interpretación
-La puntuación sirve para ordenar la cola de revisión, no para decidir qué producto representa la imagen. Un fondo blanco o una nitidez alta no prueban identidad, variante, ausencia de sal, tipo de aceite ni composición de una mezcla. Esos datos requieren evidencia específica y revisión humana.
+La puntuación queda registrada junto a cada candidata para ayudar a comparar su calidad técnica; en esta versión todavía no reordena automáticamente la cola y no decide qué producto representa la imagen. Un fondo blanco o una nitidez alta no prueban identidad, variante, ausencia de sal, tipo de aceite ni composición de una mezcla. Esos datos requieren evidencia específica y revisión humana.
 
 ## Verificación prevista
 ```bash
