@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - fix/catalog-image-identity-2026-12
+      - main
     paths:
       - "scripts/audit_external_catalog_images.py"
       - ".github/workflows/external-image-identity-audit.yml"
