@@ -27,6 +27,16 @@ class TestCatalogImageIdentity(unittest.TestCase):
         reused = {path: keys for path, keys in refs.items() if len(keys) > 1}
         self.assertEqual(reused, {}, "A single product photo must not represent multiple products")
 
+    def test_all_catalog_local_product_images_exist(self):
+        products = read_catalog()
+        missing = [
+            product.get("image")
+            for product in products.values()
+            if str(product.get("image") or "").startswith("assets/products/")
+            and not (ROOT / product["image"]).is_file()
+        ]
+        self.assertEqual(missing, [], "Catalog points to missing local product images")
+
     def test_product_asset_files_have_no_byte_identical_copies(self):
         by_hash = {}
         for path in sorted(PRODUCT_ASSETS.iterdir()):
