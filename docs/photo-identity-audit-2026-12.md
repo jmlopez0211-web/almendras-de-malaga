@@ -6,22 +6,24 @@
 
 ## Alcance
 
-Se revisaron las 151 fichas del catálogo, las 51 imágenes de `assets/products/`, sus referencias locales y la imagen local de nuez chilena. Se inspeccionaron visualmente los archivos locales y se compararon los identificadores de blob de GitHub para detectar copias byte a byte.
+Se revisaron las 151 fichas del catálogo, las imágenes de `assets/products/`, sus referencias locales y la imagen local de nuez chilena. Se inspeccionaron visualmente los archivos locales y se compararon los identificadores de blob de GitHub para detectar copias byte a byte.
 
 Esta auditoría se centra en que la imagen represente el producto correcto y no esté duplicada en otro producto. No puntúa la calidad estética, la resolución ni la idoneidad comercial. Las referencias externas alojadas fuera del repositorio quedan pendientes de inspección visual independiente.
 
-## Inventario
+## Inventario antes y después de la corrección
 
-- Fichas de producto: **151**
-- Fichas con referencia de imagen: **121**
-- Fichas sin referencia de imagen: **30**
-- Archivos en `assets/products/`: **51**
-- Referencias del catálogo a archivos de `assets/products/`: **46**
-- Archivos locales no referenciados por el catálogo: **5**
-- Referencias a una misma ruta local desde varios productos: **0**
-- Pares de archivos byte a byte idénticos detectados antes de la corrección: **1**
+| Medida | Antes | En esta rama |
+|---|---:|---:|
+| Fichas de producto | 151 | 151 |
+| Fichas con referencia de imagen | 121 | 120 |
+| Fichas sin referencia de imagen | 30 | 31 |
+| Archivos en `assets/products/` | 51 | 50 |
+| Referencias del catálogo a `assets/products/` | 46 | 45 |
+| Archivos locales no referenciados | 5 | 5 |
+| Rutas locales compartidas entre productos | 0 | 0 |
+| Pares de archivos byte a byte idénticos | 1 | 0 |
 
-Los cinco archivos locales no referenciados se conservan; no se borran por estar fuera del catálogo.
+Los cinco archivos locales no referenciados se conservan; no se borran por estar fuera del catálogo. La ficha de Macadamia tostada con sal queda sin foto hasta disponer de una imagen distinta confirmada. No se sustituye por una imagen aproximada.
 
 ## Hallazgo confirmado: Macadamia tostada
 
@@ -32,7 +34,7 @@ Antes de la corrección, estos dos archivos tenían el mismo blob SHA de GitHub 
 
 Ambos tenían SHA de blob `ed0ac9fc089452355063e6a2f13c092a4511b0fa` y tamaño de 53.796 bytes.
 
-El catálogo asignaba una copia a **Macadamia tostada con sal** y la otra a **Macadamia tostada sin sal**. Además, la segunda llevaba un nombre de archivo de Pictolín. Esto duplicaba la misma fotografía entre dos variantes y dejaba una falsa referencia de Pictolín.
+El catálogo asignaba una copia a **Macadamia tostada con sal** y la otra a **Macadamia tostada sin sal**. La segunda llevaba además un nombre de archivo de Pictolín. Esto duplicaba la misma fotografía entre dos variantes y dejaba una falsa referencia de Pictolín.
 
 La identificación posterior confirmada por el propietario asigna la fotografía 16 (`aportacion-16.webp`) a **Macadamia tostada sin sal**. La corrección:
 - conserva esa fotografía una sola vez, con el nombre `macadamia-tostada-sin-sal-propia.webp`;
@@ -48,7 +50,7 @@ La identificación posterior confirmada por el propietario asigna la fotografía
 
 ## Salvaguardas
 
-- No se modifican precios, nombres, identificadores, descripciones ni otras fichas.
+- No se modifican precios, nombres, identificadores ni descripciones.
 - No se generan fotografías nuevas ni se sustituyen imágenes con candidatas de búsqueda.
-- Los 30 productos sin imagen continúan sin imagen; no se rellenan con fotografías aproximadas.
+- Los productos sin imagen continúan sin imagen; no se rellenan con fotografías aproximadas.
 - La corrección se prepara en una rama separada y no se publica directamente en `main`.
