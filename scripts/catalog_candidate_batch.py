@@ -622,6 +622,10 @@ def assess_visual_quality(image_bytes):
         sample = image.copy()
         sample.thumbnail((256, 256), Image.Resampling.LANCZOS)
         edges = sample.convert("L").filter(ImageFilter.FIND_EDGES)
+        # Ignore the outer frame: FIND_EDGES marks the image boundary itself,
+        # which otherwise makes a perfectly flat image look artificially sharp.
+        if edges.width > 2 and edges.height > 2:
+            edges = edges.crop((1, 1, edges.width - 1, edges.height - 1))
         sharpness = float(ImageStat.Stat(edges).var[0])
         if sharpness >= 20:
             score += 25
