@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Almendras de Málaga — image candidate batch pipeline v15.0.
+Almendras de Málaga — image candidate batch pipeline v15.3.
 
 Reads data/catalog.js; searches Wikimedia Commons and Openverse; filters obvious
 irrelevant search results; tries original image URL first, then thumbnail; saves
@@ -632,7 +632,6 @@ def assess_visual_quality(image_bytes):
             flags.append("low_edge_detail_or_blur")
         border_w = max(1, int(sample.width * 0.06))
         border_h = max(1, int(sample.height * 0.06))
-        border = Image.new("RGB", (sample.width * 2 + sample.height * 2, max(border_w, border_h)))
         strips = [sample.crop((0, 0, sample.width, border_h)),
                   sample.crop((0, sample.height-border_h, sample.width, sample.height)),
                   sample.crop((0, 0, border_w, sample.height)),
