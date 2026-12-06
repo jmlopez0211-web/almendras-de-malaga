@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Almendras de Málaga — image candidate batch pipeline v15.0.
+Almendras de Málaga — image candidate batch pipeline v15.3.
 
 Reads data/catalog.js; searches Wikimedia Commons and Openverse; filters obvious
 irrelevant search results; tries original image URL first, then thumbnail; saves
@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 
 import requests
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageFilter, ImageStat, UnidentifiedImageError
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "data/catalog.js"
@@ -25,8 +25,8 @@ MANIFEST = ROOT / "photo_candidates_next.json"
 RUN_LOCK = ROOT / "docs/candidate_batch.lock"
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
 OPENVERSE_API = "https://api.openverse.org/v1/images/"
-UA = "AlmendrasDeMalagaCatalogPhotoAudit/15.2 (https://jmlopez0211-web.github.io/almendras-de-malaga/)"
-ENGINE_VERSION = "15.2"
+UA = "AlmendrasDeMalagaCatalogPhotoAudit/15.3 (https://jmlopez0211-web.github.io/almendras-de-malaga/)"
+ENGINE_VERSION = "15.3"
 TIMEOUT = (8, 22)
 ALLOWED = {"image/jpeg", "image/png", "image/webp"}
 MIN_W, MIN_H, MAX_BYTES = 900, 600, 25 * 1024 * 1024
@@ -596,6 +596,81 @@ class RateLimited(Exception):
     def __init__(self, source):
         self.source = source
         super().__init__(f"HTTP 429 en {source}")
+
+def assess_visual_quality(image_bytes):
+    """Return a conservative, explainable visual-quality heuristic; never approve an image."""
+    with Image.open(BytesIO(image_bytes)) as source:
+        image = source.convert("RGB")
+        width, height = image.size
+        ratio = width / max(height, 1)
+        flags = []
+        score = 0
+        if width >= 900 and height >= 600:
+            score += 25
+        elif width >= 600 and height >= 400:
+            score += 15
+            flags.append("resolution_below_preferred_900x600")
+        else:
+            flags.append("resolution_below_600x400")
+        if 0.80 <= ratio <= 1.25:
+            score += 20
+        elif 0.65 <= ratio <= 1.60:
+            score += 12
+            flags.append("non_square_or_wide_composition")
+        else:
+            flags.append("extreme_aspect_ratio")
+        sample = image.copy()
+        sample.thumbnail((256, 256), Image.Resampling.LANCZOS)
+        edges = sample.convert("L").filter(ImageFilter.FIND_EDGES)
+        # Ignore the outer frame: FIND_EDGES marks the image boundary itself,
+        # which otherwise makes a perfectly flat image look artificially sharp.
+        if edges.width > 2 and edges.height > 2:
+            edges = edges.crop((1, 1, edges.width - 1, edges.height - 1))
+        sharpness = float(ImageStat.Stat(edges).var[0])
+        if sharpness >= 20:
+            score += 25
+        elif sharpness >= 8:
+            score += 15
+            flags.append("moderate_edge_detail")
+        else:
+            flags.append("low_edge_detail_or_blur")
+        border_w = max(1, int(sample.width * 0.06))
+        border_h = max(1, int(sample.height * 0.06))
+        strips = [sample.crop((0, 0, sample.width, border_h)),
+                  sample.crop((0, sample.height-border_h, sample.width, sample.height)),
+                  sample.crop((0, 0, border_w, sample.height)),
+                  sample.crop((sample.width-border_w, 0, sample.width, sample.height))]
+        pixels = [pixel for strip in strips for pixel in strip.getdata()]
+        if pixels:
+            mean = tuple(sum(p[channel] for p in pixels) / len(pixels) for channel in range(3))
+            luminance = sum(mean) / 3
+            neutrality = max(mean) - min(mean)
+        else:
+            luminance, neutrality = 0.0, 255.0
+        if luminance >= 225:
+            score += 20
+        elif luminance >= 190:
+            score += 12
+            flags.append("background_not_near_white")
+        else:
+            flags.append("background_dark_or_non_neutral")
+        if neutrality <= 22:
+            score += 10
+        else:
+            flags.append("background_color_cast")
+        return {
+            "score": min(100, score),
+            "width": width,
+            "height": height,
+            "aspect_ratio": round(ratio, 4),
+            "edge_variance": round(sharpness, 2),
+            "border_mean_luminance": round(luminance, 2),
+            "border_rgb_spread": round(neutrality, 2),
+            "flags": flags,
+            "review_required": True,
+            "approval_effect": "NONE_HEURISTIC_ONLY",
+        }
+
 
 def read_catalog():
     text = CATALOG.read_text(encoding="utf-8")
@@ -1192,7 +1267,8 @@ def download_candidate(key, candidate):
                     "content_type": content_type, "used_url": url, "final_url": final_url,
                     "license": candidate.get("license"), "license_url": candidate.get("license_url"),
                     "artist": candidate.get("artist"), "source_page": candidate.get("source_page"),
-                    "url_errors": errors, "variant_warnings": warnings}
+                    "url_errors": errors, "variant_warnings": warnings,
+                    "visual_quality": assess_visual_quality(target.read_bytes())}
         except Exception as exc:
             errors.append({"url": url, "error": "IMAGE_VALIDATION:" + str(exc)[:300]})
             continue
