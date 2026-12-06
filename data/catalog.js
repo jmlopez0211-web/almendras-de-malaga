@@ -987,8 +987,7 @@ window.PRODUCTS ={
     "tag": "Pipas y semillas",
     "category": "semillas",
     "price": 15.8,
-    "image": "https://commons.wikimedia.org/wiki/Special:FilePath/Shelled_and_fried_pumpkin_seeds.jpg?width=1200",
-    "imageVerified": true,
+    "imageVerified": false,
     "imageCredit": "Fumikas Sagisavas · shelled and fried pumpkin seeds",
     "imageSource": "https://commons.wikimedia.org/wiki/File:Shelled_and_fried_pumpkin_seeds.jpg",
     "imageLicense": "CC0 1.0"
