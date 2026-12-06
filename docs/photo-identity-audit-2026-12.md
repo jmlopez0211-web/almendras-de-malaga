@@ -48,6 +48,18 @@ La identificación posterior confirmada por el propietario asigna la fotografía
 - **Marcona:** la fotografía muestra almendras, pero la variedad Marcona no puede distinguirse de forma concluyente solo por la imagen. Se conserva la asignación del propietario, sin convertir la apariencia en una prueba de variedad.
 - **Granillo de almendra:** existe un archivo local antiguo no referenciado; la ficha actual utiliza otra referencia. No se altera ese archivo ni se le asigna al catálogo.
 
+## Referencias externas y coincidencia de producto
+
+El catálogo contiene **74 referencias externas**. Tras normalizar las URL y comparar las páginas de origen registradas, no aparecen dos fichas apuntando a la misma URL o a la misma página de origen. Esto descarta reutilizaciones por referencia idéntica, pero no demuestra que dos URL externas distintas no sirvan el mismo archivo: para eso habría que descargar y comparar sus bytes.
+
+Se contrastaron visualmente varias referencias externas con sus páginas de origen. La mayoría de las muestras revisadas representan la familia correcta del producto. Quedan señalados estos casos concretos:
+
+- **Pipa de calabaza pelada tostada:** la página de origen llama a la imagen «Shelled and fried pumpkin seeds» (semillas peladas y fritas), mientras que la ficha indica «tostada». La preparación no coincide literalmente; queda pendiente de una imagen de tostadas o confirmación del propietario.
+- **Bastón de almendra:** la fotografía local parece representar una barra o pieza compacta, mientras que la descripción de la ficha dice «almendra cortada en bastones». La foto y el texto no describen claramente el mismo formato.
+- **Variantes que no se distinguen solo por la foto:** sal/sin sal, aceite utilizado y algunas variedades u orígenes no pueden probarse por apariencia. No se da por confirmada una variante solo porque la imagen muestre el fruto seco correcto.
+
+No se borran ni sustituyen estos casos en esta corrección porque no hay una fotografía alternativa confirmada para asignarles.
+
 ## Salvaguardas
 
 - No se modifican precios, nombres, identificadores ni descripciones.
