@@ -36,7 +36,7 @@ Ambos tenían SHA de blob `ed0ac9fc089452355063e6a2f13c092a4511b0fa` y tamaño d
 
 El catálogo asignaba una copia a **Macadamia tostada con sal** y la otra a **Macadamia tostada sin sal**. La segunda llevaba además un nombre de archivo de Pictolín. Esto duplicaba la misma fotografía entre dos variantes y dejaba una falsa referencia de Pictolín.
 
-La identificación posterior confirmada por el propietario asigna la fotografía 16 (`aportacion-16.webp`) a **Macadamia tostada sin sal**. La corrección:
+La identificación posterior confirmada por el propietario asigna la fotografía 16 (`aportacion-16.webp`) a **Macadamia tostada sin sal**. También se corrigió el manifiesto de las 19 fotografías propias para que registre esa misma asignación. La corrección:
 - conserva esa fotografía una sola vez, con el nombre `macadamia-tostada-sin-sal-propia.webp`;
 - la asigna únicamente a Macadamia tostada sin sal;
 - deja Macadamia tostada con sal sin fotografía hasta disponer de una imagen distinta confirmada;
