@@ -416,11 +416,7 @@ window.PRODUCTS ={
     "tag": "Frutos secos",
     "category": "frutos",
     "price": 44,
-    "image": "assets/products/macadamia-tostada-sal-propia.webp",
-    "imageVerified": true,
-    "imageCredit": "Fotografía propia aportada por el propietario de Almendras de Málaga",
-    "imageSource": "Fotografía propia del catálogo Almendras de Málaga",
-    "imageLicense": "Uso autorizado por el propietario"
+    "image": ""
   },
   "macadamiaTostadaSinSal": {
     "name": "Macadamia tostada sin sal",
@@ -428,7 +424,7 @@ window.PRODUCTS ={
     "tag": "Frutos secos",
     "category": "frutos",
     "price": 44,
-    "image": "assets/products/pictolin-eucalipto-con-azucar-propia.webp",
+    "image": "assets/products/macadamia-tostada-sin-sal-propia.webp",
     "imageVerified": true,
     "imageCredit": "Fotografía propia aportada por el propietario de Almendras de Málaga",
     "imageSource": "Fotografía propia del catálogo Almendras de Málaga",
