@@ -19,7 +19,8 @@ OUT = ROOT / "artifacts/external-image-audit"
 OUT.mkdir(parents=True, exist_ok=True)
 MAX_BYTES = 20 * 1024 * 1024
 TIMEOUT = 35
-DELAY = 0.8
+DELAY = 2.5
+MAX_RETRIES = 4
 USER_AGENT = "AlmendrasDeMalaga-ImageIdentityAudit/1.0 (read-only catalog audit)"
 
 def phash(image, hash_size=8, highfreq_factor=4):
@@ -66,10 +67,24 @@ for i,item in enumerate(items,1):
              sha256="", phash="", width=None, height=None, error="")
     try:
         req=Request(item["image_url"], headers={"User-Agent":USER_AGENT, "Accept":"image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8"})
-        with urlopen(req, timeout=TIMEOUT) as response:
-            row["final_url"]=response.geturl()
-            row["content_type"]=response.headers.get("Content-Type","").split(";")[0].strip().lower()
-            data=response.read(MAX_BYTES+1)
+        # Retry transient server errors and rate limits with exponential backoff.
+        for attempt in range(MAX_RETRIES + 1):
+            try:
+                with urlopen(req, timeout=TIMEOUT) as response:
+                    row["final_url"]=response.geturl()
+                    row["content_type"]=response.headers.get("Content-Type","").split(";")[0].strip().lower()
+                    data=response.read(MAX_BYTES+1)
+                break
+            except HTTPError as exc:
+                if exc.code not in (429, 500, 502, 503, 504) or attempt >= MAX_RETRIES:
+                    raise
+                retry_after = exc.headers.get("Retry-After")
+                try:
+                    wait = min(180, max(5, int(retry_after))) if retry_after else min(180, 15 * (2 ** attempt))
+                except ValueError:
+                    wait = min(180, 15 * (2 ** attempt))
+                print("Rate/server limit for %s; retry %s/%s in %ss" % (item["product_id"], attempt+1, MAX_RETRIES, wait), flush=True)
+                time.sleep(wait)
         if len(data)>MAX_BYTES:
             raise ValueError(f"Image exceeds {MAX_BYTES} bytes")
         row["bytes"]=len(data)
@@ -108,7 +123,7 @@ summary={
  "automatic_catalog_changes":0
 }
 (OUT/"external-image-audit.json").write_text(json.dumps({"summary":summary,"images":results},ensure_ascii=False,indent=2),encoding="utf-8")
-fields=["index","product_id","product_name","status","bytes","width","height","sha256","phash","image_url","final_url","source_url","license","error"]
+fields=["index","product_id","product_name","status","bytes","width","height","sha256","phash","image_url","final_url","source_url","credit","license","content_type","error"]
 with (OUT/"external-image-audit.csv").open("w",newline="",encoding="utf-8-sig") as f:
-    w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows(results)
+    w=csv.DictWriter(f,fieldnames=fields,extrasaction="ignore"); w.writeheader(); w.writerows(results)
 print("SUMMARY "+json.dumps(summary,ensure_ascii=False),flush=True)
