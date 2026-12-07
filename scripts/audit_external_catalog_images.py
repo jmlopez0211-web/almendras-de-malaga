@@ -20,8 +20,9 @@ OUT.mkdir(parents=True, exist_ok=True)
 MAX_BYTES = 20 * 1024 * 1024
 TIMEOUT = 35
 DELAY = 2.5
+WIKIMEDIA_DELAY = 12.0
 MAX_RETRIES = 4
-USER_AGENT = "AlmendrasDeMalaga-ImageIdentityAudit/1.0 (read-only catalog audit)"
+USER_AGENT = "AlmendrasDeMalaga-ImageIdentityAudit/1.1 (+https://github.com/jmlopez0211-web/almendras-de-malaga; read-only audit)"
 
 def phash(image, hash_size=8, highfreq_factor=4):
     size = hash_size * highfreq_factor
@@ -62,6 +63,32 @@ for product_id, p in products.items():
                   "license": p.get("imageLicense","")})
 
 results=[]
+
+def write_reports(rows):
+    exact={}
+    for result in rows:
+        if result["sha256"]:
+            exact.setdefault(result["sha256"],[]).append(result["product_id"])
+    exact_groups=[v for v in exact.values() if len(v)>1]
+    ok=[result for result in rows if result["phash"]]
+    near=[]
+    for ix,a in enumerate(ok):
+        for b in ok[ix+1:]:
+            d=(int(a["phash"],16)^int(b["phash"],16)).bit_count()
+            if d<=8:
+                near.append({"a":a["product_id"],"b":b["product_id"],"hamming_distance":d})
+    summary={"catalog_products":len(products),"external_unique_urls":len(items),"processed":len(rows),
+      "download_ok":sum(result["status"]=="ok" for result in rows),
+      "download_errors":sum(result["status"]=="error" for result in rows),
+      "exact_duplicate_groups":exact_groups,"perceptual_candidates":near,
+      "method":"SHA-256 exact byte comparison; pHash 64-bit candidate detection (Hamming <= 8). Perceptual candidates require human confirmation.",
+      "automatic_catalog_changes":0}
+    (OUT/"external-image-audit.json").write_text(json.dumps({"summary":summary,"images":rows},ensure_ascii=False,indent=2),encoding="utf-8")
+    fields=["index","product_id","product_name","status","bytes","width","height","sha256","phash","image_url","final_url","source_url","credit","license","content_type","error"]
+    with (OUT/"external-image-audit.csv").open("w",newline="",encoding="utf-8-sig") as f:
+        w=csv.DictWriter(f,fieldnames=fields,extrasaction="ignore"); w.writeheader(); w.writerows(rows)
+    return summary
+
 for i,item in enumerate(items,1):
     row=dict(item, index=i, status="pending", final_url="", content_type="", bytes=0,
              sha256="", phash="", width=None, height=None, error="")
@@ -80,9 +107,9 @@ for i,item in enumerate(items,1):
                     raise
                 retry_after = exc.headers.get("Retry-After")
                 try:
-                    wait = min(180, max(5, int(retry_after))) if retry_after else min(180, 15 * (2 ** attempt))
+                    wait = max(30, int(retry_after)) if retry_after else 300 * (2 ** attempt)
                 except ValueError:
-                    wait = min(180, 15 * (2 ** attempt))
+                    wait = 300 * (2 ** attempt)
                 print("Rate/server limit for %s; retry %s/%s in %ss" % (item["product_id"], attempt+1, MAX_RETRIES, wait), flush=True)
                 time.sleep(wait)
         if len(data)>MAX_BYTES:
@@ -98,32 +125,10 @@ for i,item in enumerate(items,1):
         row["status"]="error"
         row["error"]=f"{type(e).__name__}: {e}"[:500]
     results.append(row)
-    print(f"[{i}/{len(items)}] {row['status']} {item['product_id']} {row['sha256'][:12]} {row['error']}", flush=True)
-    time.sleep(DELAY)
+    write_reports(results)
+    print("[" + str(i) + "/" + str(len(items)) + "] " + row["status"] + " " + item["product_id"] + " " + row["sha256"][:12] + " " + row["error"], flush=True)
+    host=urlparse(item["image_url"]).hostname or ""
+    time.sleep(WIKIMEDIA_DELAY if host.endswith("wikimedia.org") else DELAY)
 
-# Exact duplicates and perceptual candidates (Hamming distance <= 8).
-exact={}
-for r in results:
-    if r["sha256"]:
-        exact.setdefault(r["sha256"],[]).append(r["product_id"])
-exact_groups=[v for v in exact.values() if len(v)>1]
-near=[]
-ok=[r for r in results if r["phash"]]
-for i,a in enumerate(ok):
-    for b in ok[i+1:]:
-        d=(int(a["phash"],16)^int(b["phash"],16)).bit_count()
-        if d<=8:
-            near.append({"a":a["product_id"],"b":b["product_id"],"hamming_distance":d})
-summary={
- "catalog_products":len(products),"external_unique_urls":len(items),
- "download_ok":sum(r["status"]=="ok" for r in results),
- "download_errors":sum(r["status"]=="error" for r in results),
- "exact_duplicate_groups":exact_groups,"perceptual_candidates":near,
- "method":"SHA-256 exact byte comparison; pHash 64-bit candidate detection (Hamming <= 8). Perceptual candidates require human confirmation.",
- "automatic_catalog_changes":0
-}
-(OUT/"external-image-audit.json").write_text(json.dumps({"summary":summary,"images":results},ensure_ascii=False,indent=2),encoding="utf-8")
-fields=["index","product_id","product_name","status","bytes","width","height","sha256","phash","image_url","final_url","source_url","credit","license","content_type","error"]
-with (OUT/"external-image-audit.csv").open("w",newline="",encoding="utf-8-sig") as f:
-    w=csv.DictWriter(f,fieldnames=fields,extrasaction="ignore"); w.writeheader(); w.writerows(results)
-print("SUMMARY "+json.dumps(summary,ensure_ascii=False),flush=True)
+# Final summary is already written incrementally; print the complete totals.
+print("SUMMARY "+json.dumps(write_reports(results),ensure_ascii=False),flush=True)
