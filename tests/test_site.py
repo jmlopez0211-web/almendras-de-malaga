@@ -59,7 +59,7 @@ class StorefrontReleaseTests(unittest.TestCase):
             with self.subTest(page=page.relative_to(ROOT)):
                 if "wa.me/" in html:
                     self.assertIn("wa.me/" + PRIMARY, html)
-                if "tel:" in html:
+                if re.search(r"href=[\"\']tel:", html):
                     self.assertIn("tel:+" + PRIMARY, html)
                 for legacy in legacy_numbers:
                     self.assertNotIn(legacy, html)
