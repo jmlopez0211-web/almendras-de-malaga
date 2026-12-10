@@ -10,7 +10,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PRIMARY = "34678219755"
-SECONDARY = "34744602855"
 LANDING_PAGES = (
     "almendras-garrapinadas-malaga.html",
     "almendras-fritas-aove-malaga.html",
@@ -42,19 +41,19 @@ class StorefrontReleaseTests(unittest.TestCase):
     def test_catalog_has_expected_151_items(self):
         self.assertEqual(len(read_catalog()), 151)
 
-    def test_every_landing_page_uses_primary_whatsapp_and_retains_secondary_phone(self):
+    def test_every_landing_page_uses_only_the_primary_phone(self):
         for filename in LANDING_PAGES:
             with self.subTest(page=filename):
                 html = (ROOT / filename).read_text(encoding="utf-8")
                 self.assertIn("wa.me/" + PRIMARY, html)
-                self.assertNotIn("wa.me/" + SECONDARY, html)
+                self.assertNotIn("wa.me/34744602855", html)
                 self.assertIn("tel:+" + PRIMARY, html)
-                self.assertIn("tel:+" + SECONDARY, html)
+                self.assertNotIn("tel:+34744602855", html)
 
     def test_cart_sends_to_primary_number_and_limits_quantities(self):
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         app = (ROOT / "js" / "app.js").read_text(encoding="utf-8")
-        self.assertIn('id="sendCartWhatsApp666"', html)
+        self.assertIn('id="sendCartWhatsApp678"', html)
         self.assertIn("wa.me/" + PRIMARY, app)
         self.assertIn("found.quantity+quantity>50", app)
         self.assertIn("Number(x.quantity)<=50", app)
