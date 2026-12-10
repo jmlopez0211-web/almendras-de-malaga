@@ -156,7 +156,7 @@ test("E2E PostgreSQL: historial WhatsApp durable y aislado por cliente", { skip:
       [customerId,phoneNumberId,phone.slice(1)]
     );
     conversationId=conversation.rows[0].id;
-    await admin.query("INSERT INTO public.messages(conversation_id,provider,provider_account_id,direction,message_type,body,delivery_status) VALUES($1,'phase_c_test',$2,'inbound','text','Hola anterior','received'),($1,'phase_c_test',$2,'outbound','text','Respuesta anterior','sent'),($1,'phase_c_test',$2,'inbound','text','Mensaje actual','received')",[conversationId,phoneNumberId]);
+    await admin.query("INSERT INTO public.messages(conversation_id,provider,provider_account_id,direction,message_type,body,delivery_status,created_at) VALUES($1,'phase_c_test',$2,'inbound','text','Hola anterior','received',now()-interval '2 seconds'),($1,'phase_c_test',$2,'outbound','text','Respuesta anterior','sent',now()-interval '1 second'),($1,'phase_c_test',$2,'inbound','text','Mensaje actual','received',now())",[conversationId,phoneNumberId]);
     const current=await admin.query("SELECT id FROM public.messages WHERE conversation_id=$1 AND body='Mensaje actual'",[conversationId]);
     const history=await loadWhatsAppConversationHistory(writer,{conversationId,customerId,excludeMessageId:current.rows[0].id,limit:12});
     assert.deepEqual(history,[{role:"user",content:"Hola anterior"},{role:"assistant",content:"Respuesta anterior"}]);
