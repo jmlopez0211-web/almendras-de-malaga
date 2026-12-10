@@ -7,9 +7,8 @@
 - [x] Ficha de producto y cálculo proporcional de formatos.
 - [x] Carrito local y resumen de solicitud por WhatsApp.
 - [x] WhatsApp principal de pedidos: +34 678 21 97 55.
-- [x] Contacto secundario: +34 744 60 28 55.
 - [x] Pedido expresamente pendiente de confirmación.
-- [x] Las cinco páginas SEO envían las consultas a WhatsApp principal 666 y conservan el teléfono alternativo 744.
+- [x] Las páginas SEO y los contactos comerciales utilizan únicamente el +34 678 21 97 55.
 - [x] El carrito valida formatos y limita a 50 unidades por producto y formato.
 - [x] Los diálogos gestionan el foco, Escape y los atributos ARIA.
 - [x] Se protegen los campos dinámicos del catálogo frente a inyección HTML.
@@ -24,7 +23,7 @@
 3. `python3 -m unittest discover -s tests -v`.
 4. Revisar `git diff --check` y el diff completo.
 5. Confirmar que el catálogo mantiene 151 fichas y no hay cambios no autorizados de nombres, precios o descripciones.
-6. Confirmar que el carrito envía al 666 y que el 744 se mantiene como contacto alternativo.
+6. Confirmar que todas las llamadas y consultas de WhatsApp utilizan exclusivamente el +34 678 21 97 55.
 7. Probar en móvil: búsqueda, filtro, ficha, formatos, añadir, quitar, limpiar carrito, campos obligatorios, WhatsApp, cerrar modales, Escape y compartir.
 8. Verificar la web publicada después del despliegue; un commit no equivale a publicación comprobada.
 
