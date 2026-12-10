@@ -50,6 +50,20 @@ class StorefrontReleaseTests(unittest.TestCase):
                 self.assertIn("tel:+" + PRIMARY, html)
                 self.assertNotIn("tel:+34744602855", html)
 
+    def test_all_nested_html_contact_links_use_primary_phone(self):
+        legacy_numbers = ("34666068765", "666 068 765", "34744602855", "744 60 28 55")
+        for page in ROOT.rglob("*.html"):
+            if page.parent == ROOT:
+                continue
+            html = page.read_text(encoding="utf-8")
+            with self.subTest(page=page.relative_to(ROOT)):
+                if "wa.me/" in html:
+                    self.assertIn("wa.me/" + PRIMARY, html)
+                if "tel:" in html:
+                    self.assertIn("tel:+" + PRIMARY, html)
+                for legacy in legacy_numbers:
+                    self.assertNotIn(legacy, html)
+
     def test_cart_sends_to_primary_number_and_limits_quantities(self):
         html = (ROOT / "index.html").read_text(encoding="utf-8")
         app = (ROOT / "js" / "app.js").read_text(encoding="utf-8")
