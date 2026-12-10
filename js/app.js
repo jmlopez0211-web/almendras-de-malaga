@@ -331,7 +331,7 @@ function buildCartOrderMessage(){
   +'El envío mostrado es provisional. Esta solicitud no confirma pedido, disponibilidad, precio final ni pago; el negocio lo confirmará por WhatsApp.';
 }
 
-document.getElementById('sendCartWhatsApp666').onclick=()=>{const message=buildCartOrderMessage();if(!message)return;if(message.length>3500){alert('El resumen del pedido es demasiado largo para abrirlo de forma fiable en WhatsApp. Reduce el número de líneas o contacta directamente con la tienda.');return}window.location.href='https://wa.me/34678219755?text='+encodeURIComponent(message)};
+document.getElementById('sendCartWhatsApp678').onclick=()=>{const message=buildCartOrderMessage();if(!message)return;if(message.length>3500){alert('El resumen del pedido es demasiado largo para abrirlo de forma fiable en WhatsApp. Reduce el número de líneas o contacta directamente con la tienda.');return}window.location.href='https://wa.me/34678219755?text='+encodeURIComponent(message)};
 
 async function copyTextSafely(value){try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(value);return true}}catch(e){}const area=document.createElement('textarea');area.value=value;area.setAttribute('readonly','');area.style.position='fixed';area.style.opacity='0';document.body.appendChild(area);area.select();let copied=false;try{copied=document.execCommand('copy')}catch(e){}area.remove();return copied}
 document.getElementById('share').onclick=async()=>{const data={title:'Almendras de Málaga',text:'Catálogo profesional de frutos secos en Málaga',url:location.href};if(navigator.share){try{await navigator.share(data)}catch(e){if(e&&e.name!=='AbortError')console.warn('No se pudo compartir el catálogo',e)}}else if(await copyTextSafely(location.href)){alert('Enlace copiado')}else{alert('No se pudo copiar el enlace. Puedes copiar la dirección desde el navegador.')}};
@@ -476,8 +476,8 @@ function setupStagingCheckout() {
    link.setAttribute("aria-disabled","true");
    link.hidden=true;
   });
-  document.getElementById("sendCartWhatsApp666")?.setAttribute("hidden","");
-  document.getElementById("sendCartWhatsApp666")?.setAttribute("disabled","");
+  document.getElementById("sendCartWhatsApp678")?.setAttribute("hidden","");
+  document.getElementById("sendCartWhatsApp678")?.setAttribute("disabled","");
   document.querySelector(".order-fields")?.setAttribute("hidden","");
   document.querySelectorAll(".cart-contact-actions a").forEach(link=>link.setAttribute("hidden",""));
 
