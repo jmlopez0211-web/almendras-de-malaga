@@ -168,6 +168,12 @@ def main() -> int:
         content = page.read_text(encoding="utf-8")
         parser = AuditHTML()
         parser.feed(content)
+        if "wa.me/" in content and f"wa.me/{PRIMARY_PHONE}" not in content:
+            ok = fail(f"{page.relative_to(ROOT)} does not use the single authorized WhatsApp number") and ok
+        if "tel:" in content and f"tel:+{PRIMARY_PHONE}" not in content:
+            ok = fail(f"{page.relative_to(ROOT)} does not use the single authorized telephone number") and ok
+        if any(old in content for old in ("34666068765", "666 068 765", "34744602855", "744 60 28 55")):
+            ok = fail(f"{page.relative_to(ROOT)} contains an unauthorized legacy telephone number") and ok
 
         for reference in parser.hrefs:
             if reference.startswith(project_origin) and not reference.startswith(project_base):
