@@ -19,7 +19,6 @@ CSS = ROOT / "styles.css"
 SITEMAP = ROOT / "sitemap.xml"
 ROBOTS = ROOT / "robots.txt"
 PRIMARY_PHONE = "34678219755"
-SECONDARY_PHONE = "34744602855"
 EXPECTED_PRODUCTS = 151
 
 
@@ -169,6 +168,12 @@ def main() -> int:
         content = page.read_text(encoding="utf-8")
         parser = AuditHTML()
         parser.feed(content)
+        if "wa.me/" in content and f"wa.me/{PRIMARY_PHONE}" not in content:
+            ok = fail(f"{page.relative_to(ROOT)} does not use the single authorized WhatsApp number") and ok
+        if re.search(r"href=[\"\']tel:", content) and f"tel:+{PRIMARY_PHONE}" not in content:
+            ok = fail(f"{page.relative_to(ROOT)} does not use the single authorized telephone number") and ok
+        if any(old in content for old in ("34666068765", "666 068 765", "34744602855", "744 60 28 55")):
+            ok = fail(f"{page.relative_to(ROOT)} contains an unauthorized legacy telephone number") and ok
 
         for reference in parser.hrefs:
             if reference.startswith(project_origin) and not reference.startswith(project_base):
@@ -194,12 +199,14 @@ def main() -> int:
     if catalog_pos < 0 or app_pos < 0 or catalog_pos >= app_pos:
         ok = fail("data/catalog.js must load before js/app.js") and ok
 
-    if "sendCartWhatsApp666" not in index_html or "sendCartWhatsApp666" not in app_js:
+    if "sendCartWhatsApp678" not in index_html or "sendCartWhatsApp678" not in app_js:
         ok = fail("cart WhatsApp button/handler for primary phone is missing") and ok
     if f"wa.me/{PRIMARY_PHONE}" not in app_js:
         ok = fail("cart WhatsApp handler does not use the primary phone") and ok
-    if PRIMARY_PHONE not in index_html or SECONDARY_PHONE not in index_html:
-        ok = fail("main page must show both the primary and secondary contact numbers") and ok
+    if PRIMARY_PHONE not in index_html or "tel:+" + PRIMARY_PHONE not in index_html:
+        ok = fail("main page must show the single authorized contact number") and ok
+    if "34744602855" in index_html:
+        ok = fail("main page contains an unauthorized alternate telephone number") and ok
 
     for page in html_files:
         if page == INDEX:
@@ -207,10 +214,10 @@ def main() -> int:
         content = page.read_text(encoding="utf-8")
         if f"wa.me/{PRIMARY_PHONE}" not in content:
             ok = fail(f"{page.name} does not route its WhatsApp enquiry CTA to the primary phone") and ok
-        if f"wa.me/{SECONDARY_PHONE}" in content:
-            ok = fail(f"{page.name} still sends its main WhatsApp CTA to the secondary number") and ok
-        if f"tel:+{PRIMARY_PHONE}" not in content or f"tel:+{SECONDARY_PHONE}" not in content:
-            ok = fail(f"{page.name} must preserve both primary and secondary telephone contacts") and ok
+        if "34744602855" in content:
+            ok = fail(f"{page.name} contains an unauthorized alternate telephone number") and ok
+        if f"tel:+{PRIMARY_PHONE}" not in content:
+            ok = fail(f"{page.name} is missing the single authorized telephone contact") and ok
 
     if "class=\"skip-link\"" not in index_html:
         ok = fail("main page is missing the keyboard skip link") and ok
@@ -240,7 +247,7 @@ def main() -> int:
     if ok:
         print(
             f"PASS: {len(products)} products; local assets; all {len(html_files)} HTML pages; "
-            "root and nested internal links; GitHub Pages project-boundary safety; accessibility; primary/secondary phone routing; sitemap and script order."
+            "root and nested internal links; GitHub Pages project-boundary safety; accessibility; single authorized phone routing; sitemap and script order."
         )
         return 0
     return 1
