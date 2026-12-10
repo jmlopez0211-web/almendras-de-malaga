@@ -106,3 +106,24 @@ export async function reconcileWhatsAppDeliveryStatuses(pool, limit = 100) {
   const result = await pool.query("SELECT public.reconcile_whatsapp_delivery_statuses($1)::int AS reconciled", [safeLimit]);
   return Number(result.rows[0]?.reconciled || 0);
 }
+
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export async function loadWhatsAppConversationHistory(pool, {
+  conversationId, customerId, excludeMessageId = null, limit = 12
+} = {}) {
+  if (!pool || typeof pool.query !== "function") throw new TypeError("Se requiere un pool PostgreSQL");
+  if (!UUID_RE.test(String(conversationId || "")) || !UUID_RE.test(String(customerId || ""))) {
+    throw new TypeError("Se requiere una conversación y un cliente válidos");
+  }
+  if (excludeMessageId !== null && !UUID_RE.test(String(excludeMessageId))) {
+    throw new TypeError("El mensaje excluido no tiene un identificador válido");
+  }
+  const safeLimit = Number.isSafeInteger(limit) ? Math.min(50, Math.max(1, limit)) : 12;
+  const result = await pool.query(
+    "SELECT role,content FROM public.get_whatsapp_conversation_history($1::uuid,$2::uuid,$3::uuid,$4::int)",
+    [conversationId, customerId, excludeMessageId, safeLimit]
+  );
+  return result.rows.map(row => ({ role: row.role, content: row.content }));
+}

@@ -27,6 +27,7 @@ before(async () => {
     env: {
       ...process.env,
       PORT: String(port),
+      ALLOWED_ORIGINS: "https://jmlopez0211-web.github.io",
       OPENAI_API_KEY: "",
       WHATSAPP_ACCESS_TOKEN: "",
       WHATSAPP_PHONE_NUMBER_ID: "",

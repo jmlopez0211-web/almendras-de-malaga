@@ -2,7 +2,7 @@
 
 ## Alcance y protección
 
-Esta guía despliega únicamente los recursos nuevos de staging. No se debe seleccionar, editar ni reutilizar el servicio Render de producción, su PostgreSQL, el proyecto iZap, el número comercial ni sus credenciales. La rama de código es `feature/entrega-1.2-postgresql`; la Fase C no autoriza fusionarla con `main`.
+Esta guía despliega únicamente los recursos nuevos de staging. No se debe seleccionar, editar ni reutilizar el servicio Render de producción, su PostgreSQL, el proyecto iZap, el número comercial ni sus credenciales. La rama de despliegue aislado de esta auditoría es `audit/preproduction-fixes`, creada desde `feature/entrega-1.2-postgresql`. No desplegar ni fusionar `main` ni ramas de catálogo, SEO o fotografías.
 
 El frontend de esta rama contiene una dirección de API de staging y una marca de entorno derivada del hostname. Antes de cualquier futura promoción a producción habrá que sustituir esa configuración de forma revisada; no desplegar esta configuración de staging en el frontend comercial.
 
@@ -22,8 +22,8 @@ La contraseña y la URL de PostgreSQL son secretos. Deben guardarse únicamente 
 ## 2. Crear el backend staging
 
 1. Crear un Web Service llamado `almendras-staging-api`.
-2. Seleccionar el repositorio `jmlopez0211-web/almendras-de-malaga` y la rama `feature/entrega-1.2-postgresql`.
-3. Runtime: Node. Build command: `npm install --no-audit --no-fund`. Start command: `npm start`.
+2. Seleccionar el repositorio `jmlopez0211-web/almendras-de-malaga` y la rama `audit/preproduction-fixes`.
+3. Runtime: Node. Build command: `npm ci --ignore-scripts --no-audit --no-fund`. Start command: `npm start`.
 4. Configurar región igual a PostgreSQL y health check path `/health` (no `/health/ready` durante el despliegue inicial).
 5. Añadir estas variables (los valores sensibles se generan desde Render, no se escriben en el repositorio):
 
@@ -33,8 +33,8 @@ La contraseña y la URL de PostgreSQL son secretos. Deben guardarse únicamente 
 | `NODE_ENV` | `production` |
 | `ALLOWED_ORIGINS` | `https://almendras-staging-web.onrender.com` |
 | `STAGING_DATABASE_HOST_ALLOWLIST` | hostname interno exacto (solo en el ejecutor de migraciones/importación) |
-| `DATABASE_URL` | conexión del usuario `almendras_app_test`, lector de catálogo sin permisos de escritura |
-| `ORDER_DATABASE_URL` | conexión de `almendras_order_writer` en la base staging |
+| `DATABASE_URL` | URL interna de PostgreSQL con login `almendras_api_catalog`; hereda solo lectura de catálogo |
+| `ORDER_DATABASE_URL` | URL interna de PostgreSQL con login `almendras_api_orders`; hereda funciones autorizadas del escritor, sin `SET ROLE` |
 | `CATALOG_SOURCE` | `postgres` |
 | `PHASE_B_WORKER_TOKEN` | token aleatorio largo, exclusivo de staging |
 | `WHATSAPP_ACCESS_TOKEN` | token de la aplicación de prueba de Meta |
@@ -51,8 +51,8 @@ Render asignará la URL pública final del backend; el nombre habitual será `ht
 
 La primera ejecución se hace con un **Cron Job temporal** de Render, en la misma región y red privada que PostgreSQL. No se ejecuta desde el API Web Service ni desde producción.
 
-1. Crear un Cron Job temporal llamado `almendras-staging-migrator`, desde el mismo repositorio y rama.
-2. Build command: `npm install --no-audit --no-fund`.
+1. Crear un Cron Job temporal llamado `almendras-staging-migrator`, desde el mismo repositorio y la rama `audit/preproduction-fixes`.
+2. Build command: `npm ci --ignore-scripts --no-audit --no-fund`.
 3. Command: `npm run staging:migrate && npm run staging:roles && npm run staging:catalog:import`.
 4. Schedule: `0 0 29 2 *` (el disparo habitual se hará manualmente; esta programación evita una repetición accidental próxima).
 5. Añadir a este Cron Job temporal las variables siguientes:
@@ -63,28 +63,30 @@ La primera ejecución se hace con un **Cron Job temporal** de Render, en la mism
 | `STAGING_DATABASE_URL` | Internal Database URL exclusiva de staging |
 | `STAGING_DATABASE_HOST_ALLOWLIST` | Solo el hostname de esa URL, sin puerto ni comodines |
 | `STAGING_ORDER_WRITER_PASSWORD` | Contraseña generada de al menos 40 caracteres |
-| `STAGING_CATALOG_READER_PASSWORD` | Contraseña generada de al menos 40 caracteres para el lector de catálogo |\n| `STAGING_API_CATALOG_PASSWORD` | Contraseña independiente de al menos 32 caracteres para `almendras_api_catalog` |\n| `STAGING_API_ORDER_PASSWORD` | Contraseña independiente de al menos 32 caracteres para `almendras_api_orders` |
+| `STAGING_CATALOG_READER_PASSWORD` | Contraseña generada de al menos 40 caracteres para el lector de catálogo |
+| `STAGING_API_CATALOG_PASSWORD` | Contraseña independiente de al menos 32 caracteres para `almendras_api_catalog` |
+| `STAGING_API_ORDER_PASSWORD` | Contraseña independiente de al menos 32 caracteres para `almendras_api_orders` |
 
-6. Abrir la pestaña **Runs** del Cron Job y pulsar **Trigger Run**. Revisar los logs hasta confirmar que los cinco pasos de migración, roles e importación terminan correctamente.
+6. Abrir la pestaña **Runs** del Cron Job y pulsar **Trigger Run**. Revisar los logs hasta confirmar que las migraciones 001–006, el provisionamiento de roles y la importación terminan correctamente.
 7. Si la ejecución termina en `failed` o `applying`, no repetirla automáticamente: revisar primero la tabla `staging_migration_audit` y el estado de PostgreSQL.
 8. Tras guardar el resultado correcto, eliminar el Cron Job temporal para retirar las credenciales DDL. No borrar la base ni los servicios persistentes de staging.
 
-El ejecutor comprueba `APP_ENV=staging`, `STAGING_DATABASE_URL`, el host autorizado y `current_database() = almendras_test`. Si algo no coincide, aborta. Ejecuta 001–005 en orden y registra huella SHA-256 y estado.
+El ejecutor comprueba `APP_ENV=staging`, `STAGING_DATABASE_URL`, el host autorizado y `current_database() = almendras_test`. Si algo no coincide, aborta. Ejecuta 001–006 en orden y registra huella SHA-256 y estado.
 
-La API usa `almendras_api_catalog` en `DATABASE_URL` y `almendras_api_orders` en `ORDER_DATABASE_URL`. Son logins separados que heredan permisos mínimos de `almendras_app_test` y `almendras_order_writer`, respectivamente, sin permiso para ejecutar `SET ROLE`. El rol histórico `almendras_app_ro` se reserva a la prueba de equivalencia del snapshot y no se usa como conexión del backend. No copiar los permisos administrativos del usuario migrador al backend. Las dos contraseñas API se generan y guardan como secretos en el proceso temporal de migraciones; al crear el API, sus URL internas se forman con el hostname exacto de la Internal Database URL y los usuarios API. No añadir `STAGING_DATABASE_URL`, `STAGING_ORDER_WRITER_PASSWORD` ni `STAGING_CATALOG_READER_PASSWORD` al API ni al worker.
+La API usa exclusivamente `almendras_api_catalog` en `DATABASE_URL` y `almendras_api_orders` en `ORDER_DATABASE_URL`. Son logins separados que heredan permisos mínimos de `almendras_app_test` y `almendras_order_writer`, respectivamente, sin permiso para ejecutar `SET ROLE`. El provisionador abre una conexión real con cada login, comprueba `current_user` y `current_database()`, verifica SELECT de catálogo y ausencia de escritura, y verifica EXECUTE de las funciones de pedidos e historial WhatsApp junto con la ausencia de lectura directa de `orders`. El rol histórico `almendras_app_ro` se reserva a la prueba de equivalencia del snapshot y no se usa como conexión del backend. No copiar los permisos administrativos del usuario migrador al backend. Las contraseñas de los dos logins API se generan y guardan como secretos en el proceso temporal de migraciones; al crear el API, `DATABASE_URL` se forma con el hostname exacto de la Internal Database URL y el usuario `almendras_api_catalog`; `ORDER_DATABASE_URL` se forma con el mismo hostname y el usuario `almendras_api_orders`. No añadir `STAGING_DATABASE_URL`, `STAGING_ORDER_WRITER_PASSWORD` ni `STAGING_CATALOG_READER_PASSWORD` al API ni al worker.
 
 ## 4. Crear frontend staging
 
 1. Crear un Static Site nuevo llamado `almendras-staging-web` desde la misma rama.
 2. Confirmar que la URL asignada coincide con el origen configurado en `ALLOWED_ORIGINS`.
-3. El sitio deberá publicar el `index.html`, `assistant-config.js`, `data/`, `assets/`, `js/` y `styles.css` de esa rama.
+3. Build command: `npm ci --ignore-scripts --no-audit --no-fund && npm run staging:web:build`. Publish Directory: `dist`. El sitio publicará las 191 páginas HTML y los recursos de `blog/`, `productos/`, `categorias/`, `data/`, `assets/`, `img/` y `js/` de `audit/preproduction-fixes`.
 4. Abrir la URL desde Android. Debe verse el aviso «ENTORNO DE PRUEBAS» y no deben funcionar enlaces `tel:` ni enlaces de WhatsApp comerciales.
 
 URL habitual: `https://almendras-staging-web.onrender.com`. Utilizar la URL real asignada por Render.
 
 ## 5. Worker periódico de staging sin coste de Render
 
-Para respetar el presupuesto cero, no crear un Cron Job de Render: ese tipo de servicio puede generar un cargo mensual. La rama incorpora `.github/workflows/phase-b-staging-worker.yml` como definición preparada, pero **no se activa mientras permanezca solo en `feature/entrega-1.2-postgresql`**. GitHub exige que los workflows de `schedule` y `workflow_dispatch` existan en la rama predeterminada. Como `main` está protegida y no se autoriza modificarla ni fusionar esta rama, el worker periódico queda pendiente de una decisión posterior. No se debe interpretar el archivo como un job ya programado.
+Para respetar el presupuesto cero, no crear un Cron Job de Render: ese tipo de servicio puede generar un cargo mensual. La rama incorpora `.github/workflows/phase-b-staging-worker.yml` como definición preparada, pero **no se activa mientras no esté en la rama predeterminada de GitHub**. GitHub exige que los workflows de `schedule` y `workflow_dispatch` existan en la rama predeterminada. Como `main` está protegida y no se autoriza modificarla ni fusionar esta rama, el worker periódico queda pendiente de una decisión posterior. No se debe interpretar el archivo como un job ya programado.
 
 1. Abrir GitHub desde Chrome Android y entrar en el repositorio `jmlopez0211-web/almendras-de-malaga`.
 2. Ir a **Settings → Secrets and variables → Actions → New repository secret**.
@@ -123,14 +125,14 @@ El checkout se ejecuta desde el carrito, no escribiendo un POST en la barra del 
 
 ## 8. GitHub Actions y pruebas live
 
-El workflow `.github/workflows/phase-c-staging-e2e.yml` usa un PostgreSQL efímero en el runner cloud. Ejecuta guardas, migraciones 001–005, provisionamiento del usuario de pruebas, importación de catálogo, pruebas integradas Fase B y nuevas pruebas de C.
+El workflow `.github/workflows/phase-c-staging-e2e.yml` usa un PostgreSQL efímero en el runner cloud. Ejecuta guardas, migraciones 001–006, provisionamiento del usuario de pruebas, importación de catálogo, pruebas integradas Fase B y nuevas pruebas de C.
 
 Para habilitar además la comprobación live de Render, añadir a GitHub Actions Environment `staging` las variables no sensibles `STAGING_API_BASE_URL` y `STAGING_FRONTEND_URL`. La prueba live exige que ambas direcciones identifiquen staging. No añadir secretos de Meta a la suite que no los necesite.
 
 ## 9. Criterio de aceptación y no promoción
 
 No se considera staging listo hasta que:
-- migraciones 001–005 aparecen aplicadas y sus checksums coinciden;
+- migraciones 001–006 aparecen aplicadas y sus checksums coinciden;
 - la importación compara exactamente los 151 productos;
 - `/health/ready` responde 200;
 - OTP, cookie de sesión y consulta de pedidos funcionan;

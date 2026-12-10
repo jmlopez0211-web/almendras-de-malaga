@@ -24,11 +24,13 @@ jobs:
       - name: Checkout staging branch
         uses: actions/checkout@v4
         with:
-          ref: feature/entrega-1.2-postgresql
+          ref: audit/preproduction-fixes
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install locked Node dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Trigger idempotent Phase B worker
         if: ${{ env.STAGING_API_INTERNAL_URL != '' && env.PHASE_B_WORKER_TOKEN != '' }}
         run: node scripts/trigger-phase-b-worker.js

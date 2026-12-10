@@ -23,5 +23,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Install locked Node dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Validar datos estructurados y páginas SEO
         run: npm run seo:check

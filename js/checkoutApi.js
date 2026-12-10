@@ -123,6 +123,22 @@ export function createCheckoutApi({
         throw error;
       }
     },
+    async listOrders({ limit = 20, offset = 0 } = {}) {
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new RangeError("limit debe estar entre 1 y 100");
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > 10000) throw new RangeError("offset debe estar entre 0 y 10000");
+      const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+      const result = await send("/api/orders?" + query.toString());
+      if (!Array.isArray(result?.orders)) throw new Error("La API no devolvió una lista válida de pedidos");
+      return result.orders;
+    },
+    async getOrder(orderId) {
+      if (typeof orderId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderId)) {
+        throw new TypeError("Identificador de pedido no válido");
+      }
+      const result = await send("/api/orders/" + encodeURIComponent(orderId));
+      if (!result?.order || result.order.id !== orderId) throw new Error("La API no devolvió el pedido solicitado");
+      return result.order;
+    },
     async createOrder(input) {
       const payload = normalizeOrderPayload(input);
       const key = getPendingKey(payload);

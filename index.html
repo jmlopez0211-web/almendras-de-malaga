@@ -186,6 +186,11 @@
 </div>
 <button class="btn" id="checkoutSubmitOrder" type="button" disabled>Registrar solicitud de pedido</button>
 <p id="checkoutStatus" class="checkout-status" role="status" aria-live="polite"></p>
+<section id="orderHistoryPanel" class="order-history-panel" hidden aria-labelledby="orderHistoryTitle">
+  <h4 id="orderHistoryTitle">Mis solicitudes anteriores</h4>
+  <button class="btn light" id="loadOrderHistory" type="button">Consultar mis pedidos</button>
+  <div id="orderHistoryResults" class="order-history-results" aria-live="polite"></div>
+</section>
 </section>
 <div class="order-fields"><label>Tu nombre<input id="cartBuyer" type="text" autocomplete="name" placeholder="Nombre y apellidos" maxlength="120" required></label><label>Teléfono de contacto<input id="cartPhone" type="tel" autocomplete="tel" inputmode="tel" placeholder="Tu teléfono" maxlength="30" required></label></div><label class="cart-observations">Observaciones<textarea id="cartNotes" rows="3" maxlength="1000" placeholder="Entrega, recogida, dudas..."></textarea></label><div class="order-actions cart-contact-actions">
 <a class="btn dark" href="tel:+34678219755">Llamar 678 21 97 55</a>
