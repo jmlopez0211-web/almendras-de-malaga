@@ -8,7 +8,7 @@ import { loadAssistantCatalog, resolveCatalogSource } from "./services/assistant
 import { createWebAuthChallenge, verifyWebAuthChallenge, resolveWebSession } from "./services/customerIdentityService.js";
 import { createCustomerOrder, getCustomerOrder, listCustomerOrders } from "./services/orderService.js";
 import { dispatchNotificationOutbox } from "./services/outboxService.js";
-import { persistWhatsAppWebhook, persistWhatsAppStatuses, reconcileWhatsAppDeliveryStatuses } from "./services/whatsappWebhookService.js";
+import { persistWhatsAppWebhook, persistWhatsAppStatuses, reconcileWhatsAppDeliveryStatuses, loadWhatsAppConversationHistory } from "./services/whatsappWebhookService.js";
 import { processWhatsAppQueue } from "./services/whatsappQueueProcessor.js";
 
 const PORT=Number(process.env.PORT||3000);
@@ -132,7 +132,7 @@ function runStoreTool(name,args,products=PRODUCTS){
   return {weightGrams:grams,label:tier?.label||"Pendiente de confirmar",price:Number(tier?.price||0),status:COMMERCIAL.shipping.status||"provisional",note:COMMERCIAL.shipping.note||"Tarifa pendiente de confirmar"};
  }
  if(name==="add_to_cart"){
-  const p=PRODUCTS[args.product_id];if(!p)return {error:"Producto no encontrado",action:null};
+  const p=products[args.product_id];if(!p)return {error:"Producto no encontrado",action:null};
   const grams=Number(args.grams),quantity=Number(args.quantity);
   if(!ALLOWED_PACK_FORMATS.includes(grams)||!Number.isInteger(quantity)||quantity<1||quantity>50||!Number.isFinite(Number(p.price))||Number(p.price)<=0)return {error:"Formato, cantidad o precio no válido",action:null};
   return {action:{type:"add_to_cart",productId:args.product_id,grams,quantity,name:p.name},message:"Añadido al carrito del navegador; aún no es un pedido confirmado."};
@@ -217,16 +217,16 @@ async function readJsonRequest(req,max=20000) {
  }
  return parseJson(await readBody(req,max));
 }
-function setPhaseBCors(req,res) {
+function setPhaseBCors(req,res,allowedOrigins=ALLOWED_ORIGINS) {
  const origin=req.headers.origin||"";
- if(origin&&!isAllowedOrigin(origin)){
+ if(origin&&!allowedOrigins.has(origin)){
   send(res,403,{error:"Origen no permitido"});return false;
  }
  const url=new URL(req.url,"http://localhost");
  if(req.method==="POST"&&url.pathname.startsWith("/api/")&&!origin){
   send(res,403,{error:"Se requiere un origen de navegador permitido"});return false;
  }
- res.setHeader("Access-Control-Allow-Origin",origin||Array.from(ALLOWED_ORIGINS)[0]);
+ res.setHeader("Access-Control-Allow-Origin",origin||Array.from(allowedOrigins)[0]);
  res.setHeader("Access-Control-Allow-Credentials","true");
  res.setHeader("Vary","Origin");
  if(req.method==="OPTIONS"){
@@ -240,21 +240,30 @@ async function resolveRequestIdentity(req,deps={}) {
  if(!token)return null;
  return resolveWebSession(getPhaseBPool(deps),token);
 }
+async function loadWorkerCatalog(deps={}) {
+ const source=resolveCatalogSource();
+ if(source!=="postgres")return await (deps.catalogLoader||loadAssistantCatalog)({source});
+ const catalogPool=(deps.catalogPoolFactory||deps.poolFactory||getPool)();
+ const client=await catalogPool.connect();
+ try{return await (deps.catalogLoader||loadAssistantCatalog)({source,client});}
+ finally{client.release();}
+}
 async function runPhaseBWorker(deps={}) {
  const pool=getPhaseBPool(deps);
+ const catalog=await loadWorkerCatalog(deps);
  const processResult=await processWhatsAppQueue({
   pool,
-  aiReply:(history,message,channel)=>aiReply(history,message,channel,PRODUCTS,deps.fetchImpl||fetch),
+  aiReply:(history,message,channel)=>aiReply(history,message,channel,catalog,deps.fetchImpl||fetch),
   createOrder:(args)=>createCustomerOrder({
    pool,input:args.input,context:args.context,requestKey:args.requestKey,
    phoneNumberId:WA_PHONE_ID,originatingMessageId:args.originatingMessageId,
    conversationId:args.conversationId
   }),
-  getHistory:(key)=>sessions.get(key)||[],
-  saveHistory:(key,message,reply)=>{
-   const history=sessions.get(key)||[];
-   saveSession(key,[...history,{role:"user",content:message},{role:"assistant",content:reply}].slice(-MAX_HISTORY));
-  },
+  getHistory:({conversationId,customerId,messageId})=>loadWhatsAppConversationHistory(pool,{
+   conversationId,customerId,excludeMessageId:messageId,limit:MAX_HISTORY
+  }),
+  // Inbound and outbound messages are already persisted transactionally in messages.
+  saveHistory:()=>{},
   phoneNumberId:WA_PHONE_ID
  });
  let outboxResult={claimed:0,results:[]};
@@ -272,7 +281,7 @@ function constantTimeTokenMatch(expected,provided) {
  try{return crypto.timingSafeEqual(Buffer.from(expected),Buffer.from(provided))}catch{return false}
 }
 async function handlePhaseBRequest(req,res,deps={}) {
- if(!setPhaseBCors(req,res))return;
+ if(!setPhaseBCors(req,res,deps.allowedOrigins||ALLOWED_ORIGINS))return;
  const url=new URL(req.url,"http://localhost");
  if(url.pathname==="/api/auth/whatsapp/challenge"&&req.method==="POST"){
   if(!rateLimit("phase-b-auth:"+getClientKey(req)))return send(res,429,{error:"Demasiadas solicitudes de verificación"});

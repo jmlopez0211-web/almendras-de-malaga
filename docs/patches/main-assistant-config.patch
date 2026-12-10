@@ -1,0 +1,7 @@
+--- a/assistant-config.js
++++ b/assistant-config.js
+@@ -1 +1,2 @@
+-// Backend seguro del asistente AI.\nwindow.ALMENDRAS_ASSISTANT_API = "https://almendras-de-malaga-assistant.onrender.com";\n
+\ No newline at end of file
++// Backend seguro del asistente AI.
++window.ALMENDRAS_ASSISTANT_API = "https://almendras-de-malaga-assistant.onrender.com";

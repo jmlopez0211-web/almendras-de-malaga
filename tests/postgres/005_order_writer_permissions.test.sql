@@ -45,7 +45,8 @@ BEGIN
     'public.create_order_atomic(text,text,jsonb,jsonb,jsonb)',
     'public.find_order_by_id(uuid,uuid)',
     'public.find_order_by_request_key(text,uuid)',
-    'public.list_orders_for_customer(uuid,integer,integer)'
+    'public.list_orders_for_customer(uuid,integer,integer)',
+    'public.get_whatsapp_conversation_history(uuid,uuid,uuid,integer)'
   ] LOOP
     IF NOT has_function_privilege('almendras_order_writer', v_function, 'EXECUTE') THEN
       RAISE EXCEPTION 'Falta EXECUTE autorizado sobre %', v_function;

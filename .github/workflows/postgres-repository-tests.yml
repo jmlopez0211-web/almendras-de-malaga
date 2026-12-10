@@ -70,7 +70,7 @@ jobs:
         with:
           node-version: 22
       - name: Instalar dependencia PostgreSQL
-        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Validar sintaxis JavaScript de servidor, servicios y pruebas
         run: npm run check
       - name: Confirmar base efímera

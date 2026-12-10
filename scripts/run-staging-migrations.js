@@ -13,7 +13,8 @@ const MIGRATIONS = [
   { file: "database/002_catalog_source_order.sql", version: "002_catalog_source_order" },
   { file: "database/003_orders_idempotency_write_boundary.sql", version: "003_orders_idempotency_write_boundary" },
   { file: "database/004_phase_b_identity_outbox.sql", version: "004_phase_b_identity_outbox" },
-  { file: "database/005_whatsapp_delivery_reconciliation.sql", version: "005_whatsapp_delivery_reconciliation" }
+  { file: "database/005_whatsapp_delivery_reconciliation.sql", version: "005_whatsapp_delivery_reconciliation" },
+  { file: "database/006_whatsapp_conversation_history.sql", version: "006_whatsapp_conversation_history" }
 ];
 const LOCK_NAMESPACE = 73120;
 const LOCK_ID = 12004;
@@ -82,7 +83,8 @@ async function recoverRolledBackMigration(client, migrationVersion) {
   const versions = {
     "003_orders_idempotency_write_boundary": "003",
     "004_phase_b_identity_outbox": "004",
-    "005_whatsapp_delivery_reconciliation": "005"
+    "005_whatsapp_delivery_reconciliation": "005",
+    "006_whatsapp_conversation_history": "006"
   };
   const kind = versions[migrationVersion];
   if (!kind) return false;
@@ -124,7 +126,7 @@ async function recoverRolledBackMigration(client, migrationVersion) {
     `);
     const s=state.rows[0];
     if(s.object_a||s.object_b||s.object_c||s.function_count!==0)return false;
-  } else {
+  } else if (kind === "005") {
     state = await client.query(`
       SELECT to_regclass('public.whatsapp_delivery_status_events') IS NOT NULL AS object_a,
         (SELECT count(*)::int FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
@@ -133,6 +135,9 @@ async function recoverRolledBackMigration(client, migrationVersion) {
     `);
     const s=state.rows[0];
     if(s.object_a||s.function_count!==0)return false;
+  } else {
+    state = await client.query("SELECT to_regprocedure('public.get_whatsapp_conversation_history(uuid,uuid,uuid,integer)') IS NOT NULL AS object_a");
+    if(state.rows[0].object_a)return false;
   }
   await client.query(
     "DELETE FROM public.staging_migration_audit WHERE version=$1 AND status IN ('applying','failed')",
@@ -216,10 +221,10 @@ export async function runStagingMigrations({ env = process.env, logger = console
         continue;
       }
 
-      if (["003_orders_idempotency_write_boundary", "004_phase_b_identity_outbox", "005_whatsapp_delivery_reconciliation"].includes(migration.version)) {
+      if (["003_orders_idempotency_write_boundary", "004_phase_b_identity_outbox", "005_whatsapp_delivery_reconciliation", "006_whatsapp_conversation_history"].includes(migration.version)) {
         await prepareMigration003Roles(client, env);
       }
-      if (migration.version === "005_whatsapp_delivery_reconciliation") {
+      if (["005_whatsapp_delivery_reconciliation", "006_whatsapp_conversation_history"].includes(migration.version)) {
         await client.query("GRANT CREATE ON SCHEMA public TO almendras_order_executor");
       }
       if (migration.version === "003_orders_idempotency_write_boundary") {
@@ -245,7 +250,7 @@ export async function runStagingMigrations({ env = process.env, logger = console
         );
         assertStagingTarget({ env, connectionString, currentDatabase: verification.rows[0].database_name });
         if (!verification.rows[0].recorded) throw new Error("La migración no registró su versión en schema_migrations");
-        if (migration.version === "005_whatsapp_delivery_reconciliation") {
+        if (["005_whatsapp_delivery_reconciliation", "006_whatsapp_conversation_history"].includes(migration.version)) {
           await client.query("REVOKE CREATE ON SCHEMA public FROM almendras_order_executor");
         }
         await client.query(

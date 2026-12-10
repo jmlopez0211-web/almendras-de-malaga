@@ -179,6 +179,31 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
         apiCatalogCheck.rows[0].can_write_products) {
       throw new Error("La conexión de catálogo API no tiene permisos de solo lectura esperados");
     }
+    const databaseUrl = new URL(connectionString);
+    async function verifyApiLogin(roleName, password, verifySql, verifyValues = []) {
+      const roleUrl = new URL(databaseUrl);
+      roleUrl.username = roleName;
+      roleUrl.password = password;
+      const login = new Client({ connectionString: roleUrl.toString(), application_name: "almendras-staging-role-verification" });
+      try {
+        await login.connect();
+        const identity = await login.query("SELECT current_user AS role_name,current_database() AS database_name");
+        if (identity.rows[0]?.role_name !== roleName || identity.rows[0]?.database_name !== "almendras_test") {
+          throw new Error("La conexión real de " + roleName + " no autentica con el rol/base esperados");
+        }
+        const privileges = await login.query(verifySql, verifyValues);
+        return { role: roleName, connected: true, privileges: privileges.rows[0] };
+      } finally {
+        await login.end().catch(() => {});
+      }
+    }
+    const catalogLogin = await verifyApiLogin(API_CATALOG_ROLE, apiCatalogPassword,
+      "SELECT has_table_privilege(current_user,'public.products','SELECT') AS can_read_products," +
+      "has_table_privilege(current_user,'public.assistant_catalog_snapshot','SELECT') AS can_read_snapshot," +
+      "has_table_privilege(current_user,'public.products','INSERT') AS can_write_products");
+    if (!catalogLogin.privileges.can_read_products || !catalogLogin.privileges.can_read_snapshot || catalogLogin.privileges.can_write_products) {
+      throw new Error("La conexión real almendras_api_catalog no tiene privilegios mínimos esperados");
+    }
     const apiOrderCheck = await client.query(
       "SELECT count(*)::int AS function_count," +
       "count(*) FILTER (WHERE has_function_privilege($1,p.oid,'EXECUTE'))::int AS executable_count " +
@@ -188,15 +213,21 @@ export async function provisionStagingRoles({ env = process.env, logger = consol
       "'create_web_auth_challenge','verify_web_auth_challenge','resolve_web_session'," +
       "'enqueue_order_notification','enqueue_whatsapp_reply','claim_notification_outbox'," +
       "'complete_notification_outbox','fail_notification_outbox'," +
-      "'reconcile_whatsapp_delivery_statuses','record_whatsapp_delivery_status')",
+      "'reconcile_whatsapp_delivery_statuses','record_whatsapp_delivery_status','get_whatsapp_conversation_history')",
       [API_ORDER_ROLE]
     );
     if (!apiOrderCheck.rows[0]?.function_count ||
         apiOrderCheck.rows[0].executable_count !== apiOrderCheck.rows[0].function_count) {
       throw new Error("La conexión de pedidos API no hereda todos los permisos EXECUTE necesarios");
     }
+    const orderLogin = await verifyApiLogin(API_ORDER_ROLE, apiOrderPassword,
+      "SELECT has_function_privilege(current_user,'public.get_whatsapp_conversation_history(uuid,uuid,uuid,integer)','EXECUTE') AS can_read_whatsapp_history," +
+      "has_table_privilege(current_user,'public.orders','SELECT') AS can_read_orders_directly");
+    if (!orderLogin.privileges.can_read_whatsapp_history || orderLogin.privileges.can_read_orders_directly) {
+      throw new Error("La conexión real almendras_api_orders no tiene privilegios mínimos esperados");
+    }
 
-    logger.log("Roles de pedidos, catálogo, vista y conexiones API de staging provisionados con permisos mínimos. Contraseñas no mostradas.");
+    logger.log("Roles API verificados mediante conexiones reales: almendras_api_catalog (solo lectura) y almendras_api_orders (funciones autorizadas). Contraseñas no mostradas.");
     return {
       database: "almendras_test",
       writer: { role: ROLE, loginEnabled: true, elevatedPrivileges: false },

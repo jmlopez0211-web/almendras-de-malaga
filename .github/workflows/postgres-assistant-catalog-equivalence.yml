@@ -52,7 +52,7 @@ jobs:
         with:
           node-version: 22
       - name: Instalar dependencia PostgreSQL
-        run: npm install --no-save --no-package-lock --ignore-scripts --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Validar contrato del catálogo
         run: node --test tests/catalog-contract.test.js
       - name: Aplicar esquema 1.1

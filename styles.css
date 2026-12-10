@@ -539,3 +539,5 @@ body[data-app-env="staging"] a[aria-disabled="true"]{pointer-events:none}
 @media(max-width:600px){.web-checkout-panel{padding:.85rem;margin:.75rem 0}.web-checkout-panel input{font-size:16px}}
 
 .staging-safety-banner{position:relative;z-index:1000;padding:.65rem 1rem;text-align:center;background:#fff2d6;color:#604300;border-bottom:1px solid #d5b66b;font-size:.86rem;font-weight:700}
+
+.order-history-panel{display:grid;gap:.65rem;margin-top:.75rem;padding-top:.75rem;border-top:1px solid #d5ddd7}.order-history-panel[hidden]{display:none}.order-history-panel h4{margin:0}.order-history-results{display:grid;gap:.6rem}.order-history-item{padding:.75rem;border:1px solid #d5ddd7;border-radius:10px;background:#fff}.order-history-item strong,.order-history-item small{display:block}.order-history-item button{margin-top:.5rem}.order-history-detail{margin-top:.5rem;font-size:.9rem;line-height:1.45;overflow-wrap:anywhere}

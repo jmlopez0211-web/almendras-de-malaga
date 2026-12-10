@@ -22,6 +22,7 @@ test("el webhook verifica HMAC, persiste antes de ACK y sigue aislado del provee
   let persistCalled = false;
   let workerCalled = false;
   const server = createServer({
+    allowedOrigins: new Set(["https://jmlopez0211-web.github.io"]),
     poolFactory: () => ({}),
     catalogLoader: async () => {
       catalogLoads++;

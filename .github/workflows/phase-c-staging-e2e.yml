@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/entrega-1.2-postgresql
+      - audit/preproduction-fixes
   workflow_dispatch:
 
 permissions:
@@ -35,9 +36,9 @@ jobs:
       APP_ENV: staging
       NODE_ENV: production
       CATALOG_SOURCE: postgres
-      STAGING_API_BASE_URL: https://almendras-staging-api.onrender.com
-      STAGING_FRONTEND_URL: https://almendras-staging-web.onrender.com
-      ALLOWED_ORIGINS: https://almendras-staging-web.onrender.com,https://jmlopez0211-web.github.io
+      STAGING_API_BASE_URL: ${{ vars.STAGING_API_BASE_URL }}
+      STAGING_FRONTEND_URL: ${{ vars.STAGING_FRONTEND_URL }}
+      ALLOWED_ORIGINS: https://almendras-staging-web.onrender.com
       STAGING_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/almendras_test
       STAGING_DATABASE_HOST_ALLOWLIST: 127.0.0.1
       STAGING_ORDER_WRITER_PASSWORD: ci-only-staging-writer-password-0123456789-abcdefgh
@@ -54,7 +55,7 @@ jobs:
       - name: Checkout approved integration branch
         uses: actions/checkout@v4
         with:
-          ref: feature/entrega-1.2-postgresql
+          ref: ${{ github.ref }}
           fetch-depth: 0
 
       - name: Set up Node.js
@@ -63,7 +64,7 @@ jobs:
           node-version: "22"
 
       - name: Install backend dependencies
-        run: npm install --no-audit --no-fund --ignore-scripts
+        run: npm ci --no-audit --no-fund --ignore-scripts
 
       - name: Check JavaScript syntax
         run: npm run check

@@ -58,3 +58,44 @@ test("el modo JSON es el predeterminado y no necesita pool PostgreSQL", async ()
     });
   } finally { if(previous===undefined)delete process.env.CATALOG_SOURCE;else process.env.CATALOG_SOURCE=previous; }
 });
+
+
+test("add_to_cart resuelve el producto desde la fuente de catálogo inyectada", async () => {
+  const customCatalog={
+    productoSoloInyectado:{name:"Producto exclusivo del catálogo inyectado",desc:"Producto de prueba",tag:"Test",category:"test",price:99,image:null,imageVerified:false}
+  };
+  let calls=0;
+  const fetchImpl=async (_url,options)=>{
+    calls++;
+    const request=JSON.parse(options.body);
+    if(calls===1){
+      assert.match(JSON.stringify(request.input),/productoSoloInyectado/);
+      return new Response(JSON.stringify({output:[{type:"function_call",name:"add_to_cart",call_id:"call-cart-injected",arguments:JSON.stringify({product_id:"productoSoloInyectado",grams:250,quantity:2})}]}),{status:200});
+    }
+    const toolOutput=request.input.find(item=>item.type==="function_call_output");
+    assert.ok(toolOutput);
+    const result=JSON.parse(toolOutput.output);
+    assert.equal(result.action.productId,"productoSoloInyectado");
+    assert.equal(result.action.name,"Producto exclusivo del catálogo inyectado");
+    return new Response(JSON.stringify({output:[{type:"message",content:[{type:"output_text",text:"Añadido al carrito de pruebas."}]}]}),{status:200});
+  };
+  const previous=process.env.CATALOG_SOURCE,previousKey=process.env.OPENAI_API_KEY;
+  process.env.CATALOG_SOURCE="json";process.env.OPENAI_API_KEY="test-openai-key";
+  const {createServer}=await import("../server.js");
+  const server=createServer({catalogLoader:async()=>customCatalog,fetchImpl});
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  try{
+    const response=await fetch("http://127.0.0.1:"+server.address().port+"/api/chat",{
+      method:"POST",headers:{"content-type":"application/json"},
+      body:JSON.stringify({message:"añade al carrito productoSoloInyectado",session_id:"injected-catalog-00001"})
+    });
+    assert.equal(response.status,200);
+    const body=await response.json();
+    assert.equal(body.actions.length,1);
+    assert.equal(body.actions[0].productId,"productoSoloInyectado");
+  }finally{
+    await new Promise(resolve=>server.close(resolve));
+    if(previous===undefined)delete process.env.CATALOG_SOURCE;else process.env.CATALOG_SOURCE=previous;
+    if(previousKey===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=previousKey;
+  }
+});

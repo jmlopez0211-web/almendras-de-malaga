@@ -129,3 +129,27 @@ test("rechaza datos de identidad, importes y pedidos mal formados antes de llama
   }), /campos no admitidos/);
   assert.equal(calls, 0);
 });
+
+
+test("listOrders consulta la lista paginada y conserva cookies", async () => {
+  let call;
+  const api=createCheckoutApi({apiBase:"https://almendras-staging-api.onrender.com",storage:memoryStorage(),fetchImpl:async(url,options)=>{
+    call={url,options};
+    return new Response(JSON.stringify({orders:[{id:"123e4567-e89b-42d3-a456-426614174001",status:"pending_confirmation",items:[]}]}),{status:200});
+  }});
+  const orders=await api.listOrders({limit:10,offset:20});
+  assert.match(call.url,/\/api\/orders\?limit=10&offset=20$/);
+  assert.equal(call.options.credentials,"include");
+  assert.equal(orders.length,1);
+});
+
+test("getOrder consulta el detalle real y rechaza identificadores inválidos", async () => {
+  const id="123e4567-e89b-42d3-a456-426614174001";let requested;
+  const api=createCheckoutApi({apiBase:"https://almendras-staging-api.onrender.com",storage:memoryStorage(),fetchImpl:async url=>{
+    requested=url;return new Response(JSON.stringify({order:{id,status:"pending_confirmation",items:[]}}),{status:200});
+  }});
+  const order=await api.getOrder(id);
+  assert.equal(order.id,id);
+  assert.ok(requested.endsWith("/api/orders/"+id));
+  await assert.rejects(api.getOrder("not-a-uuid"),/Identificador de pedido/);
+});

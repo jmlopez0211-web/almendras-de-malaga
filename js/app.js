@@ -478,7 +478,7 @@ function setupStagingCheckout() {
   });
   document.getElementById("sendCartWhatsApp678")?.setAttribute("hidden","");
   document.getElementById("sendCartWhatsApp678")?.setAttribute("disabled","");
-  document.querySelector(".order-fields")?.setAttribute("hidden","");
+  document.querySelector("#cartModal .order-fields")?.setAttribute("hidden","");
   document.querySelectorAll(".cart-contact-actions a").forEach(link=>link.setAttribute("hidden",""));
 
   document.addEventListener("click",event=>{
@@ -521,6 +521,9 @@ function setupStagingCheckout() {
  const requestButton=document.getElementById("checkoutRequestOtp");
  const verifyButton=document.getElementById("checkoutVerifyOtp");
  const submitButton=document.getElementById("checkoutSubmitOrder");
+ const historyPanel=document.getElementById("orderHistoryPanel");
+ const historyButton=document.getElementById("loadOrderHistory");
+ const historyResults=document.getElementById("orderHistoryResults");
  let challengeId=null;
  let verified=false;
  let busy=false;
@@ -539,6 +542,29 @@ function setupStagingCheckout() {
    if(submitButton)submitButton.disabled=!verified||(window.storeAssistantTools?.readCart?.()||[]).length===0;
   }
  }
+ async function loadOrderHistory(){
+  if(!verified)throw new Error("Verifica primero tu teléfono para consultar tus pedidos.");
+  if(historyResults)historyResults.textContent="Consultando tus solicitudes…";
+  const orders=await api.listOrders({limit:20,offset:0});
+  if(!historyResults)return;
+  historyResults.replaceChildren();
+  if(!orders.length){historyResults.textContent="No hay solicitudes anteriores para este teléfono.";return;}
+  for(const order of orders){
+   const item=document.createElement("article");item.className="order-history-item";
+   const heading=document.createElement("strong");heading.textContent="Solicitud · "+String(order.id||"");
+   const statusLine=document.createElement("small");statusLine.textContent="Estado: "+String(order.status||"sin estado")+" · "+(order.created_at?new Date(order.created_at).toLocaleString("es-ES"):"fecha no disponible");
+   const detailButton=document.createElement("button");detailButton.type="button";detailButton.className="btn light";detailButton.textContent="Ver detalles";
+   const detail=document.createElement("div");detail.className="order-history-detail";detail.hidden=true;
+   detailButton.addEventListener("click",()=>runButton(detailButton,async()=>{
+    const full=await api.getOrder(String(order.id));
+    const lines=(full.items||[]).map(line=>String(line.product_name_snapshot||line.product_id||line.productId||"Producto")+" · "+String(line.quantity||0)+" ud.").join("\n");
+    detail.textContent=["Estado: "+String(full.status||"sin estado"),"Total: "+String(full.total??"pendiente"),lines||"Sin líneas disponibles"].join("\n");
+    detail.hidden=false;
+   }));
+   item.append(heading,statusLine,detailButton,detail);historyResults.append(item);
+  }
+ }
+ historyButton?.addEventListener("click",()=>runButton(historyButton,loadOrderHistory));
  requestButton?.addEventListener("click",()=>runButton(requestButton,async()=>{
   challengeId=null;verified=false;submitButton.disabled=true;
   if(consentInput?.checked!==true)throw new Error("Debes aceptar recibir el código por WhatsApp antes de solicitarlo.");
@@ -557,7 +583,9 @@ function setupStagingCheckout() {
   if(session.authenticated!==true)throw new Error("El servidor no ha confirmado la sesión autenticada.");
   verified=true;
   submitButton.disabled=false;
-  showStatus("Teléfono verificado. Ya puedes registrar la solicitud.");
+  if(historyPanel)historyPanel.hidden=false;
+  showStatus("Teléfono verificado. Ya puedes registrar la solicitud o consultar tus pedidos anteriores.");
+  await loadOrderHistory();
  }));
  submitButton?.addEventListener("click",()=>runButton(submitButton,async()=>{
   if(!verified)throw new Error("Verifica primero tu teléfono.");
@@ -574,9 +602,19 @@ function setupStagingCheckout() {
   store.clearCart();
   const liveCart=window.document.getElementById("cartItems");
   if(liveCart)liveCart.textContent="Solicitud registrada.";
-  verified=false;challengeId=null;otpStep.hidden=true;submitButton.disabled=true;
   showStatus("Solicitud registrada: "+result.orderId+". Pendiente de confirmación comercial. No se ha realizado ningún pago.");
+  if(historyPanel)historyPanel.hidden=false;
+  await loadOrderHistory();
+  verified=false;challengeId=null;otpStep.hidden=true;submitButton.disabled=true;
  }));
  if(submitButton)submitButton.disabled=true;
+ api.session().then(session=>{
+  if(session.authenticated===true){
+   verified=true;
+   if(historyPanel)historyPanel.hidden=false;
+   if(submitButton)submitButton.disabled=(window.storeAssistantTools?.readCart?.()||[]).length===0;
+   return loadOrderHistory();
+  }
+ }).catch(error=>showStatus(error.message||"No se pudo recuperar la sesión.",true));
 }
 setupStagingCheckout();

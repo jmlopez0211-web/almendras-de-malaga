@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import pg from "pg";
-import { persistWhatsAppStatuses } from "../services/whatsappWebhookService.js";
+import { persistWhatsAppStatuses, loadWhatsAppConversationHistory } from "../services/whatsappWebhookService.js";
 
 const { Pool } = pg;
 const databaseEnabled = Boolean(process.env.DATABASE_URL && process.env.ORDER_WRITER_DATABASE_URL);
@@ -139,4 +139,34 @@ test("E2E live staging: frontend y API pertenecen al entorno de pruebas", { skip
   assert.equal(health.environment,"staging");
   assert.equal(ready.environment,"staging");
   assert.equal(ready.ok,true);
+});
+
+
+test("E2E PostgreSQL: historial WhatsApp durable y aislado por cliente", { skip: !databaseEnabled }, async () => {
+  const admin=new Pool({connectionString:process.env.DATABASE_URL,max:2});
+  const writer=new Pool({connectionString:process.env.ORDER_WRITER_DATABASE_URL,max:2});
+  const phone="+346"+String(randomInt(10000000,100000000));
+  const phoneNumberId="123456789012345";
+  let customerId,conversationId;
+  try{
+    const customer=await admin.query("INSERT INTO public.customers(phone_e164) VALUES($1) RETURNING id",[phone]);
+    customerId=customer.rows[0].id;
+    const conversation=await admin.query(
+      "INSERT INTO public.conversations(customer_id,channel,provider,provider_account_id,external_conversation_id) VALUES($1,'whatsapp','whatsapp_cloud',$2,$3) RETURNING id",
+      [customerId,phoneNumberId,phone.slice(1)]
+    );
+    conversationId=conversation.rows[0].id;
+    await admin.query("INSERT INTO public.messages(conversation_id,provider,provider_account_id,direction,message_type,body,delivery_status,created_at) VALUES($1,'phase_c_test',$2,'inbound','text','Hola anterior','received',now()-interval '2 seconds'),($1,'phase_c_test',$2,'outbound','text','Respuesta anterior','sent',now()-interval '1 second'),($1,'phase_c_test',$2,'inbound','text','Mensaje actual','received',now())",[conversationId,phoneNumberId]);
+    const current=await admin.query("SELECT id FROM public.messages WHERE conversation_id=$1 AND body='Mensaje actual'",[conversationId]);
+    const history=await loadWhatsAppConversationHistory(writer,{conversationId,customerId,excludeMessageId:current.rows[0].id,limit:12});
+    assert.deepEqual(history,[{role:"user",content:"Hola anterior"},{role:"assistant",content:"Respuesta anterior"}]);
+    await assert.rejects(
+      loadWhatsAppConversationHistory(writer,{conversationId,customerId:randomUUID(),limit:12}),
+      error=>error.code==="42501"
+    );
+  }finally{
+    if(conversationId)await admin.query("DELETE FROM public.conversations WHERE id=$1",[conversationId]).catch(()=>{});
+    if(customerId)await admin.query("DELETE FROM public.customers WHERE id=$1",[customerId]).catch(()=>{});
+    await Promise.all([writer.end(),admin.end()]);
+  }
 });

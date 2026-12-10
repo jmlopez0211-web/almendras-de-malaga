@@ -138,7 +138,7 @@ BEGIN
  SELECT id INTO oid FROM orders WHERE request_key='test-p03-draft';
  BEGIN
   DELETE FROM orders WHERE id=oid;
- EXCEPTION WHEN foreign_key_violation THEN rejected:=true;
+ EXCEPTION WHEN restrict_violation THEN rejected:=true;
  END;
  PERFORM pg_temp.record_test('P12',rejected,'historial impide borrar el pedido');
 END $$;
