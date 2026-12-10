@@ -32,10 +32,11 @@ La contraseña y la URL de PostgreSQL son secretos. Deben guardarse únicamente 
 | `APP_ENV` | `staging` |
 | `NODE_ENV` | `production` |
 | `ALLOWED_ORIGINS` | `https://almendras-staging-web.onrender.com` |
-| `STAGING_DATABASE_HOST_ALLOWLIST` | hostname interno exacto (solo en el ejecutor de migraciones/importación) |
 | `DATABASE_URL` | URL interna de PostgreSQL con login `almendras_api_catalog`; hereda solo lectura de catálogo |
 | `ORDER_DATABASE_URL` | URL interna de PostgreSQL con login `almendras_api_orders`; hereda funciones autorizadas del escritor, sin `SET ROLE` |
 | `CATALOG_SOURCE` | `postgres` |
+| `OPENAI_API_KEY` | clave de API OpenAI para el asistente de staging |
+| `OPENAI_MODEL` | opcional; si se omite, el servidor utiliza `gpt-4.1-mini` |
 | `PHASE_B_WORKER_TOKEN` | token aleatorio largo, exclusivo de staging |
 | `WHATSAPP_ACCESS_TOKEN` | token de la aplicación de prueba de Meta |
 | `WHATSAPP_PHONE_NUMBER_ID` | ID del número de prueba de Meta |
@@ -43,7 +44,7 @@ La contraseña y la URL de PostgreSQL son secretos. Deben guardarse únicamente 
 | `WHATSAPP_APP_SECRET` | App Secret de la aplicación Meta de staging |
 | `WHATSAPP_API_VERSION` | versión Graph API vigente aprobada para la app de prueba |
 
-No añadir `STAGING_DATABASE_URL` ni credenciales DDL al Web Service API ni al Cron Worker. Guardarlas únicamente en el proceso temporal de migraciones/importación/roles.
+No añadir `STAGING_DATABASE_URL`, `STAGING_DATABASE_HOST_ALLOWLIST` ni credenciales DDL al Web Service API ni al worker. Guardarlas únicamente en el proceso temporal de migraciones/importación/roles.
 
 Render asignará la URL pública final del backend; el nombre habitual será `https://almendras-staging-api.onrender.com`. Confirmar la URL real en el Dashboard y compararla con el hostname que referencia `assistant-config.js`.
 
@@ -79,7 +80,7 @@ La API usa exclusivamente `almendras_api_catalog` en `DATABASE_URL` y `almendras
 
 1. Crear un Static Site nuevo llamado `almendras-staging-web` desde la misma rama.
 2. Confirmar que la URL asignada coincide con el origen configurado en `ALLOWED_ORIGINS`.
-3. Build command: `npm ci --ignore-scripts --no-audit --no-fund && npm run staging:web:build`. Publish Directory: `dist`. El sitio publicará las 191 páginas HTML y los recursos de `blog/`, `productos/`, `categorias/`, `data/`, `assets/`, `img/` y `js/` de `audit/preproduction-fixes`.
+3. Root Directory: repositorio raíz (`/`). Build command: `npm ci --ignore-scripts --no-audit --no-fund && npm run staging:web:build`. Publish Directory: `dist`. El sitio publicará las 191 páginas HTML y los recursos de `blog/`, `productos/`, `categorias/`, `data/`, `assets/`, `img/` y `js/` de `audit/preproduction-fixes`.
 4. Abrir la URL desde Android. Debe verse el aviso «ENTORNO DE PRUEBAS» y no deben funcionar enlaces `tel:` ni enlaces de WhatsApp comerciales.
 
 URL habitual: `https://almendras-staging-web.onrender.com`. Utilizar la URL real asignada por Render.
